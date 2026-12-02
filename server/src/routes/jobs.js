@@ -505,9 +505,13 @@ function sanitizeBody(body) {
     extraction,
     chargesTotal,
     packagingRemoval,
+    skirtingCut,
+    holeCut,
   } = body;
   const out = { title, description, sourceUrl, location, difficulty, priority };
   if (packagingRemoval !== undefined) out.packagingRemoval = Boolean(packagingRemoval);
+  if (skirtingCut !== undefined) out.skirtingCut = Boolean(skirtingCut);
+  if (holeCut !== undefined) out.holeCut = Boolean(holeCut);
   if (lat !== undefined && lat !== "") out.lat = Number(lat);
   if (lng !== undefined && lng !== "") out.lng = Number(lng);
   if (workArea !== undefined) out.workArea = WORK_AREAS.includes(workArea) ? workArea : null;

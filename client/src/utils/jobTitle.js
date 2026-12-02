@@ -43,6 +43,19 @@ export function splitJobTitle(title) {
   return { jobId: "", cleanTitle: raw };
 }
 
+// " - PACKAGING REMOVAL - SKIRTING / CORNICE CUT - HOLE CUT" for whichever of
+// the job's extras are ticked. `flags` is the job itself (or any object with
+// packagingRemoval / skirtingCut / holeCut); a plain `true` still means
+// packaging removal, for older callers.
+function extrasSuffix(flags) {
+  const f = flags === true ? { packagingRemoval: true } : flags || {};
+  const parts = [];
+  if (f.packagingRemoval) parts.push("PACKAGING REMOVAL");
+  if (f.skirtingCut) parts.push("SKIRTING / CORNICE CUT");
+  if (f.holeCut) parts.push("HOLE CUT");
+  return parts.map((p) => ` - ${p}`).join("");
+}
+
 /**
  * "WorkerA + WorkerB (12345) - Customer Name (Customer Phone)" - the
  * display title used for a job everywhere its title is shown.
@@ -59,9 +72,10 @@ export function splitJobTitle(title) {
  * yet.
  * @param {object} [customer] - job.customer ({name, phone, email}) -
  *   only name and phone are ever used here.
- * @param {boolean} [packagingRemoval] - adds " - PACKAGING REMOVAL" to the end.
+ * @param {object} [flags] - the job (or {packagingRemoval, skirtingCut, holeCut}): each ticked
+ *   extra adds its label to the end, e.g. " - PACKAGING REMOVAL - HOLE CUT".
  */
-export function formatAssignedTitle(title, workerNames, customer, packagingRemoval = false) {
+export function formatAssignedTitle(title, workerNames, customer, flags = null) {
   const names = (workerNames || []).filter(Boolean);
   const { jobId } = splitJobTitle(title);
   const customerName = (customer?.name || "").trim();
@@ -72,7 +86,7 @@ export function formatAssignedTitle(title, workerNames, customer, packagingRemov
       : customerName
     : customerPhone;
 
-  const suffix = packagingRemoval ? " - PACKAGING REMOVAL" : "";
+  const suffix = extrasSuffix(flags);
   if (!jobId && !customerPart && names.length === 0) return `${title || ""}${suffix}`;
 
   const who = names.length > 0 ? names.join(" + ") : "Unassigned";

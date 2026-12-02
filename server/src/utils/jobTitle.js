@@ -42,6 +42,19 @@ export function splitJobTitle(title) {
   return { jobId: "", cleanTitle: raw };
 }
 
+// " - PACKAGING REMOVAL - SKIRTING / CORNICE CUT - HOLE CUT" for whichever of
+// the job's extras are ticked. `flags` is the job itself (or any object with
+// packagingRemoval / skirtingCut / holeCut); a plain `true` still means
+// packaging removal, for older callers.
+function extrasSuffix(flags) {
+  const f = flags === true ? { packagingRemoval: true } : flags || {};
+  const parts = [];
+  if (f.packagingRemoval) parts.push("PACKAGING REMOVAL");
+  if (f.skirtingCut) parts.push("SKIRTING / CORNICE CUT");
+  if (f.holeCut) parts.push("HOLE CUT");
+  return parts.map((p) => ` - ${p}`).join("");
+}
+
 /**
  * "WorkerA + WorkerB (12345) - Customer Name (Customer Phone)" - the
  * display title used for a job everywhere its title is shown (the Jobs list, a calendar event summary).
@@ -62,9 +75,10 @@ export function splitJobTitle(title) {
  *   ("(698932 · $52)") - used only for calendar invite titles, so a worker
  *   sees what the job pays at a glance. Omitted everywhere else (Jobs list,
  *   notifications), which keeps the plain "(698932)" format.
- * @param {boolean} [packagingRemoval] - adds " - PACKAGING REMOVAL" to the end.
+ * @param {object} [flags] - the job (or {packagingRemoval, skirtingCut, holeCut}): each ticked
+ *   extra adds its label to the end, e.g. " - PACKAGING REMOVAL - HOLE CUT".
  */
-export function formatAssignedTitle(title, workerNames, customer, payout, packagingRemoval = false) {
+export function formatAssignedTitle(title, workerNames, customer, payout, flags = null) {
   const names = (workerNames || []).filter(Boolean);
   const { jobId } = splitJobTitle(title);
   const customerName = (customer?.name || "").trim();
@@ -75,7 +89,7 @@ export function formatAssignedTitle(title, workerNames, customer, payout, packag
       : customerName
     : customerPhone;
 
-  const suffix = packagingRemoval ? " - PACKAGING REMOVAL" : "";
+  const suffix = extrasSuffix(flags);
   if (!jobId && !customerPart && names.length === 0) return `${title || ""}${suffix}`;
 
   const who = names.length > 0 ? names.join(" + ") : "Unassigned";

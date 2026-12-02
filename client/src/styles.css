@@ -350,6 +350,13 @@ textarea:focus {
   width: auto;
 }
 
+/* Several checkboxes side by side (wraps on a narrow screen). */
+.checkbox-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+}
+
 .form-actions {
   display: flex;
   justify-content: flex-end;

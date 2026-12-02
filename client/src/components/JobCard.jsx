@@ -520,7 +520,7 @@ export default function JobCard({ job, onChange, highlighted }) {
     <div id={`job-${job._id}`} className={`card job-card${highlighted ? " job-card-highlighted" : ""}`}>
       <div className="job-card-header">
         <div>
-          <h3>{formatAssignedTitle(job.title, assignedWorkers.map((a) => a.worker?.name), job.customer, job.packagingRemoval)}</h3>
+          <h3>{formatAssignedTitle(job.title, assignedWorkers.map((a) => a.worker?.name), job.customer, job)}</h3>
           <p className="muted small">
             {job.location || "No location"} &middot; difficulty {job.difficulty} &middot; priority {job.priority}
             {job.workArea && (

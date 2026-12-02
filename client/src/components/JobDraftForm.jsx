@@ -222,14 +222,32 @@ export default function JobDraftForm({ draft, onSave, onDiscard }) {
         </label>
       </div>
 
-      <label className="checkbox-label">
-        <input
-          type="checkbox"
-          checked={Boolean(form.packagingRemoval)}
-          onChange={(e) => update("packagingRemoval", e.target.checked)}
-        />{" "}
-        Packaging removal
-      </label>
+      <div className="checkbox-row">
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={Boolean(form.packagingRemoval)}
+            onChange={(e) => update("packagingRemoval", e.target.checked)}
+          />{" "}
+          Packaging removal
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={Boolean(form.skirtingCut)}
+            onChange={(e) => update("skirtingCut", e.target.checked)}
+          />{" "}
+          Skirting / Cornice cut
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={Boolean(form.holeCut)}
+            onChange={(e) => update("holeCut", e.target.checked)}
+          />{" "}
+          Hole cut
+        </label>
+      </div>
 
       <div className="form-row">
         <label>

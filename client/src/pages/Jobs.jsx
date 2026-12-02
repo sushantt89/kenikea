@@ -78,6 +78,19 @@ function customRange(startStr, endStr) {
   return [start, end];
 }
 
+// The job's calendar day (in its own work area's time zone) as an Excel date
+// number, so the Date column holds real dates: Excel can sort/filter it
+// oldest-to-newest and back, and the cell format below shows it as
+// "28 Nov 2026, Sat". (Written as a plain number rather than a JS Date so the
+// day can't shift with the computer's own time zone.)
+const EXPORT_DATE_FORMAT = 'd mmm yyyy", "ddd';
+function excelDateSerial(iso, timeZone) {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date(iso))
+    .reduce((acc, p) => ({ ...acc, [p.type]: p.value }), {});
+  return Math.round((Date.UTC(+parts.year, +parts.month - 1, +parts.day) - Date.UTC(1899, 11, 30)) / 86400000);
+}
+
 function formatForExport(job) {
   const assignedWorkers = job.assignedWorkers || [];
   const totalPayout = assignedWorkers.reduce((sum, a) => sum + (Number(a.payout) || 0), 0);
@@ -94,7 +107,7 @@ function formatForExport(job) {
   // Column order is the order of these keys: the main columns first, then
   // everything else.
   return {
-    Date: job.scheduledStart ? formatInZone(job.scheduledStart, timezoneForWorkArea(job.workArea)) : "",
+    Date: job.scheduledStart ? excelDateSerial(job.scheduledStart, timezoneForWorkArea(job.workArea)) : "",
     "Customer name": job.customer?.name || "",
     "Job ID": jobId || "",
     "Worker name": assignedWorkers.map((a) => a.worker?.name).filter(Boolean).join(", "),
@@ -309,6 +322,14 @@ export default function Jobs() {
       const data = await getJobsAll(filterParams());
       const rows = data.items.map(formatForExport);
       const worksheet = XLSX.utils.json_to_sheet(rows);
+      // Date column (A): show as "28 Nov 2026, Sat"; header gets sort/filter
+      // dropdowns.
+      for (let r = 1; r <= rows.length; r++) {
+        const cell = worksheet[`A${r + 1}`];
+        if (cell && cell.t === "n") cell.z = EXPORT_DATE_FORMAT;
+      }
+      worksheet["!cols"] = [{ wch: 18 }];
+      worksheet["!autofilter"] = { ref: worksheet["!ref"] };
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Jobs");
       const stamp = new Date().toISOString().slice(0, 10);

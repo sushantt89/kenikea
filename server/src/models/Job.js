@@ -89,6 +89,16 @@ const JobSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    // Same idea for the other two extras - "SKIRTING / CORNICE CUT" and
+    // "HOLE CUT" are added to the end of the title when ticked.
+    skirtingCut: {
+      type: Boolean,
+      default: false,
+    },
+    holeCut: {
+      type: Boolean,
+      default: false,
+    },
     // Customer details, when the source job includes them (e.g. a
     // homeowner requesting an assembly/repair). Purely informational.
     customer: {

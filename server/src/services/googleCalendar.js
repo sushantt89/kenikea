@@ -392,7 +392,7 @@ export async function createAssignmentEvent(job, team, options = {}) {
     invitable.map((w) => w.name),
     job.customer,
     options.payoutView?.amount,
-    job.packagingRemoval
+    job
   );
 
   try {
@@ -442,7 +442,7 @@ export async function createDeclinedEvent(job, worker, teamSize = 1) {
   const end = new Date(start.getTime() + Math.max(1, Math.round(durationMinutes / Math.max(1, teamSize))) * 60000);
   const timeZone = timezoneForWorkArea(job.workArea || worker.workArea || null);
 
-  const label = formatAssignedTitle(job.title, [], job.customer, undefined, job.packagingRemoval);
+  const label = formatAssignedTitle(job.title, [], job.customer, undefined, job);
   const note = `<b>NOT ACCEPTED</b> - ${escapeHtml(worker.name)} declined this job.<br><br>`;
 
   try {
