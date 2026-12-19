@@ -649,9 +649,11 @@ export default function JobCard({ job, onChange, highlighted }) {
       {calendarStatus && (
         <div className={`banner ${calendarStatus.created ? "banner-warning" : "banner-error"}`}>
           {calendarStatus.created
-            ? calendarStatus.personalized
-              ? `Sent ${calendarStatus.count} personal calendar invite${calendarStatus.count === 1 ? "" : "s"} (payouts differ, so each worker only sees their own pay)${calendarStatus.reason ? ` - ${calendarStatus.reason}` : ""}.`
-              : `Added to Google Calendar${calendarStatus.usedDefaultTime ? " (no scheduled time was set, so a default 1-hour slot starting next hour was used)" : ""}.`
+            ? calendarStatus.invited === 0
+              ? `Google Calendar updated - no new invitations were sent${calendarStatus.reason ? ` (${calendarStatus.reason})` : ""}.`
+              : calendarStatus.personalized
+                ? `Sent ${calendarStatus.invited} personal calendar invite${calendarStatus.invited === 1 ? "" : "s"} (payouts differ, so each worker only sees their own pay)${calendarStatus.reason ? ` - ${calendarStatus.reason}` : ""}.`
+                : `Added to Google Calendar${calendarStatus.usedDefaultTime ? " (no scheduled time was set, so a default 1-hour slot starting next hour was used)" : ""}${calendarStatus.reason ? ` - ${calendarStatus.reason}` : ""}.`
             : `Not added to Google Calendar: ${calendarStatus.reason}`}
           {!calendarStatus.created && !/Waiting for a payout|No workers are assigned/.test(calendarStatus.reason || "") && (
             <button className="btn btn-small" onClick={handleRetryInvites} disabled={busy} style={{ marginLeft: 8 }}>

@@ -145,6 +145,8 @@ const JobSchema = new Schema(
             eventId: { type: String },
             htmlLink: { type: String },
             workerId: { type: Schema.Types.ObjectId, ref: "Worker", default: null },
+            // For the shared event only: the payout it stands for.
+            amount: { type: Number, default: null },
           },
         ],
         default: [],

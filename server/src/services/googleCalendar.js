@@ -10,20 +10,19 @@ import { cleanAddress } from "../utils/address.js";
  * bigger OAuth setup per worker.
  *
  * A job's team can change (auto-assign fills it, a worker is added/removed
- * by hand) - rather than trying to patch an existing event's attendee list
- * in place, syncAssignmentEvents() below just deletes whatever event(s)
- * existed before and creates fresh one(s) describing the *current* state,
- * whenever the team or a payout changes.
+ * by hand) and its details can be edited - syncAssignmentEvents() below
+ * updates the existing event(s) IN PLACE: workers who already have an invite
+ * keep it (and their Yes/No), only newly added workers are invited, removed
+ * workers are taken off, and an edit just refreshes the event's text.
  *
- * NO INVITE GOES OUT AT ALL until every currently-assigned worker has a
- * payout entered - a team can be assigned and edited freely before that,
- * but nobody is notified via calendar until the pay is actually settled
- * (see syncAssignmentEvents). Once every payout is in, exactly how the
- * invite is split depends on whether everyone's being paid the same:
- *   - same amount for everyone -> ONE shared event, whole team invited,
- *     the pay line shows that one amount ("Worker payout: $30.00").
- *   - different amounts -> ONE PERSONAL event per worker (only they're
- *     invited to their own), the pay line shows just their own figure.
+ * A worker is NOT invited until their payout is entered - a team can be
+ * assigned and edited freely before that, but nobody is notified via
+ * calendar until their pay is actually settled (see syncAssignmentEvents).
+ * How invites are split depends on whether workers are paid the same:
+ *   - same amount -> workers share ONE event, the pay line shows that one
+ *     amount ("Worker payout: $30.00").
+ *   - a different amount -> that worker gets their OWN PERSONAL event (only
+ *     they're invited to it), the pay line shows just their own figure.
  *     Google Calendar has no way to show different text to different
  *     attendees on a single shared event, so this is the only way a
  *     worker never sees what a teammate is being paid. The admin isn't
@@ -312,40 +311,17 @@ function buildDescription(job, team, payoutView, teamSize = team.length) {
 }
 
 /**
- * Creates ONE calendar event for a job assignment.
- * @param {object} job - needs title, description, location, sourceUrl, scheduledStart, durationMinutes, workArea, sourceUrl
- * @param {object[]} team - the FULL currently-assigned team (each needs name, email, _id) - used for the
- *   "Assigned team" line and the work-area color fallback, regardless of who's actually invited to THIS event
- * @param {object} [options]
- * @param {object[]} [options.attendees] - who actually gets invited to this event; defaults to the whole
- *   `team`. Pass a single-worker array to create a personal, one-attendee event instead.
- * @param {object} [options.payoutView] - what the Pay section shows; see buildDescription(). Omitted entirely
- *   hides the Pay section.
- * @returns {Promise<{created: boolean, eventId?: string, htmlLink?: string, start?: string, end?: string, reason?: string, usedDefaultTime?: boolean}>}
+ * Everything that goes into one assignment event except its guests: title,
+ * description, place, times and color. Used both to create an event and to
+ * update an existing one in place.
+ * @param {object[]} fullTeam - the FULL current team (for the team line, team size and color fallback)
+ * @param {string[]} inviteeNames - names shown in the title (whoever this event is for)
+ * @param {object} [payoutView] - see buildDescription()
+ * @param {Date} [startOverride] - keep this start instead of the job's own / a default one
  */
-export async function createAssignmentEvent(job, team, options = {}) {
-  const fullTeam = (team || []).filter(Boolean);
-  const attendees = (options.attendees || fullTeam).filter(Boolean);
-
-  if (!isConfigured()) {
-    return {
-      created: false,
-      reason:
-        "Google Calendar is not configured (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN in server/.env - see README).",
-    };
-  }
-
-  if (fullTeam.length === 0) {
-    return { created: false, reason: "No workers are assigned to this job yet." };
-  }
-
-  const invitable = attendees.filter((w) => w.email);
-  if (invitable.length === 0) {
-    return { created: false, reason: "None of the assigned workers have an email address to invite." };
-  }
-
+function eventFields(job, fullTeam, inviteeNames, payoutView, startOverride) {
   const usedDefaultTime = !job.scheduledStart;
-  const start = job.scheduledStart ? new Date(job.scheduledStart) : defaultStart();
+  const start = startOverride || (job.scheduledStart ? new Date(job.scheduledStart) : defaultStart());
   const durationMinutes = job.durationMinutes && job.durationMinutes > 0 ? job.durationMinutes : 60;
   // The job's time is shared between everyone on the team (2 workers on a
   // 2 hour job = 1 hour each), so the event is the total divided by the
@@ -353,7 +329,7 @@ export async function createAssignmentEvent(job, team, options = {}) {
   const perPersonMinutes = Math.max(1, Math.round(durationMinutes / Math.max(1, fullTeam.length)));
   const end = new Date(start.getTime() + perPersonMinutes * 60000);
 
-  const description = buildDescription(job, fullTeam, options.payoutView);
+  const description = buildDescription(job, fullTeam, payoutView);
 
   // Colors/times by the job's OWN work area when it's set (see
   // utils/workAreas.js - this is deliberate so a job's color stays the same
@@ -389,11 +365,58 @@ export async function createAssignmentEvent(job, team, options = {}) {
   // customer name/phone, and somehow none of the invitees have a name).
   const summary = formatAssignedTitle(
     job.title,
-    invitable.map((w) => w.name),
+    inviteeNames,
     job.customer,
-    options.payoutView?.amount,
+    payoutView?.amount,
     job
   );
+
+  return {
+    summary,
+    description,
+    location: cleanAddress(job.location) || undefined,
+    start,
+    end,
+    timeZone,
+    colorId,
+    usedDefaultTime,
+  };
+}
+
+/**
+ * Creates ONE calendar event for a job assignment.
+ * @param {object} job - needs title, description, location, sourceUrl, scheduledStart, durationMinutes, workArea, sourceUrl
+ * @param {object[]} team - the FULL currently-assigned team (each needs name, email, _id) - used for the
+ *   "Assigned team" line and the work-area color fallback, regardless of who's actually invited to THIS event
+ * @param {object} [options]
+ * @param {object[]} [options.attendees] - who actually gets invited to this event; defaults to the whole
+ *   `team`. Pass a single-worker array to create a personal, one-attendee event instead.
+ * @param {object} [options.payoutView] - what the Pay section shows; see buildDescription(). Omitted entirely
+ *   hides the Pay section.
+ * @returns {Promise<{created: boolean, eventId?: string, htmlLink?: string, start?: string, end?: string, reason?: string, usedDefaultTime?: boolean}>}
+ */
+export async function createAssignmentEvent(job, team, options = {}) {
+  const fullTeam = (team || []).filter(Boolean);
+  const attendees = (options.attendees || fullTeam).filter(Boolean);
+
+  if (!isConfigured()) {
+    return {
+      created: false,
+      reason:
+        "Google Calendar is not configured (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN in server/.env - see README).",
+    };
+  }
+
+  if (fullTeam.length === 0) {
+    return { created: false, reason: "No workers are assigned to this job yet." };
+  }
+
+  const invitable = attendees.filter((w) => w.email);
+  if (invitable.length === 0) {
+    return { created: false, reason: "None of the assigned workers have an email address to invite." };
+  }
+
+  const f = eventFields(job, fullTeam, invitable.map((w) => w.name), options.payoutView);
 
   try {
     const calendar = getClient();
@@ -401,13 +424,13 @@ export async function createAssignmentEvent(job, team, options = {}) {
       calendarId: process.env.GOOGLE_CALENDAR_ID || "primary",
       sendUpdates: "all",
       requestBody: {
-        summary,
-        description,
-        location: cleanAddress(job.location) || undefined,
-        start: { dateTime: start.toISOString(), timeZone },
-        end: { dateTime: end.toISOString(), timeZone },
+        summary: f.summary,
+        description: f.description,
+        location: f.location,
+        start: { dateTime: f.start.toISOString(), timeZone: f.timeZone },
+        end: { dateTime: f.end.toISOString(), timeZone: f.timeZone },
         attendees: invitable.map((w) => ({ email: w.email, displayName: w.name })),
-        ...(colorId ? { colorId } : {}),
+        ...(f.colorId ? { colorId: f.colorId } : {}),
       },
     })));
 
@@ -415,9 +438,9 @@ export async function createAssignmentEvent(job, team, options = {}) {
       created: true,
       eventId: data.id,
       htmlLink: data.htmlLink,
-      start: start.toISOString(),
-      end: end.toISOString(),
-      usedDefaultTime,
+      start: f.start.toISOString(),
+      end: f.end.toISOString(),
+      usedDefaultTime: f.usedDefaultTime,
     };
   } catch (err) {
     return { created: false, reason: err.message };
@@ -483,106 +506,303 @@ export async function deleteDeclinedEvents(job, onlyWorkerIds = null) {
   if (job.googleCalendar) job.googleCalendar.declined = keep;
 }
 
+async function getEvent(eventId) {
+  try {
+    const { data } = await withRetry(
+      () => (recordCall("get"), getClient().events.get({ calendarId: process.env.GOOGLE_CALENDAR_ID || "primary", eventId }))
+    );
+    return data.status === "cancelled" ? null : data;
+  } catch (err) {
+    // Deleted from the calendar by hand (or never existed) - not an error.
+    if ([404, 410].includes(err?.code) || [404, 410].includes(err?.response?.status)) return null;
+    throw err;
+  }
+}
+
+async function patchEvent(eventId, requestBody, sendUpdates) {
+  await withRetry(
+    () =>
+      (recordCall("patch"),
+      getClient().events.patch({
+        calendarId: process.env.GOOGLE_CALENDAR_ID || "primary",
+        eventId,
+        sendUpdates,
+        requestBody,
+      }))
+  );
+}
+
 /**
- * Fully resyncs a job's Google Calendar invite(s) to match its CURRENT team
- * and payouts: deletes whatever event(s) existed before and creates
- * whatever the current state calls for. Mutates job.googleCalendar and
- * saves the job - callers don't need to persist that field themselves.
- * This is the ONE place that decides the shared-vs-personal-events split
- * described in this file's header comment; routes/jobs.js and
- * routes/workers.js both call this instead of createAssignmentEvent()
- * directly whenever a job's team or a payout changes.
+ * Brings an EXISTING event's title/description/place/times up to date in
+ * place. Guests are NOT re-invited (their responses stay): they're only
+ * emailed when the time or place actually changed.
+ */
+async function updateEventFields(event, job, fullTeam, inviteeNames, payoutView) {
+  const keepStart = job.scheduledStart ? undefined : new Date(event.start?.dateTime || Date.now());
+  const f = eventFields(job, fullTeam, inviteeNames, payoutView, keepStart);
+
+  const sameInstant = (iso, date) => iso && new Date(iso).getTime() === date.getTime();
+  const timeChanged = !sameInstant(event.start?.dateTime, f.start) || !sameInstant(event.end?.dateTime, f.end);
+  const placeChanged = (event.location || "") !== (f.location || "");
+
+  const unchanged =
+    !timeChanged &&
+    !placeChanged &&
+    (event.summary || "") === f.summary &&
+    (event.description || "") === f.description &&
+    (!f.colorId || event.colorId === f.colorId);
+  if (unchanged) return;
+
+  await patchEvent(
+    event.id,
+    {
+      summary: f.summary,
+      description: f.description,
+      location: f.location || "",
+      start: { dateTime: f.start.toISOString(), timeZone: f.timeZone },
+      end: { dateTime: f.end.toISOString(), timeZone: f.timeZone },
+      ...(f.colorId ? { colorId: f.colorId } : {}),
+    },
+    timeChanged || placeChanged ? "all" : "none"
+  );
+}
+
+/** Adds/removes guests on an existing event, keeping everyone else's response. */
+async function changeAttendees(event, removeEmails, addWorkers, notify) {
+  const current = (event.attendees || [])
+    .filter((a) => a.email && !removeEmails.has(a.email.toLowerCase()))
+    .map((a) => ({ email: a.email, displayName: a.displayName, responseStatus: a.responseStatus }));
+  const have = new Set(current.map((a) => a.email.toLowerCase()));
+  for (const w of addWorkers) {
+    if (!have.has(w.email.toLowerCase())) current.push({ email: w.email, displayName: w.name });
+  }
+  await patchEvent(event.id, { attendees: current }, notify ? "all" : "none");
+}
+
+/**
+ * Brings a job's Google Calendar invite(s) in line with its CURRENT team,
+ * payouts and details - IN PLACE. Nothing that's already right is re-sent:
+ *   - workers who already have an invite keep it (and their Yes/No answer);
+ *     it's just updated if the job's details changed
+ *   - a newly added worker is invited on their own (added to the shared
+ *     event if their payout matches it, otherwise given a personal event)
+ *   - a removed worker is taken off (their personal event deleted)
+ * Only a time/place change emails the existing guests.
+ *
+ * Shared vs personal events (see this file's header): workers on the same
+ * payout can share one event; a worker on a different payout gets their own,
+ * so nobody sees a teammate's pay. A worker with no payout entered yet isn't
+ * invited until it is.
+ *
+ * Mutates job.googleCalendar and saves the job.
  *
  * @param {object} job - a Mongoose Job document (will be saved)
  * @param {object[]} team - the FULL currently-assigned team (populated Worker docs)
- * @returns {Promise<{created: boolean, reason?: string, personalized?: boolean, count?: number, htmlLink?: string, usedDefaultTime?: boolean}>}
- *   one summary object suitable for showing directly in the UI
+ * @param {object} [options]
+ * @param {boolean} [options.notifyRemoved=true] - email workers taken off an event
+ *   (false for a decline, where they already said no)
+ * @returns {Promise<{created: boolean, invited: number, reason?: string, personalized?: boolean, count?: number, htmlLink?: string, usedDefaultTime?: boolean}>}
+ *   one summary object suitable for showing directly in the UI. `created` means
+ *   the job has at least one calendar event; `invited` is how many workers were
+ *   newly invited by this call.
  */
-export async function syncAssignmentEvents(job, team) {
-  // Always start clean - simpler and more reliable than trying to patch
-  // existing event(s) in place.
-  for (const ev of job.googleCalendar?.events || []) {
-    if (ev.eventId) await deleteAssignmentEvent(ev.eventId);
-  }
-  job.googleCalendar.events = [];
-
+export async function syncAssignmentEvents(job, team, options = {}) {
+  const notifyRemoved = options.notifyRemoved !== false;
   const fullTeam = (team || []).filter(Boolean);
-  if (fullTeam.length === 0) {
+
+  const live = new Map(
+    (job.googleCalendar?.events || [])
+      .filter((e) => e.eventId)
+      .map((e) => [e.eventId, { eventId: e.eventId, htmlLink: e.htmlLink, workerId: e.workerId || null, amount: e.amount ?? null }])
+  );
+  const persist = async () => {
+    job.googleCalendar.events = [...live.values()];
     await job.save();
-    return { created: false, reason: "No workers are assigned to this job yet." };
+  };
+
+  if (fullTeam.length === 0) {
+    if (isConfigured()) {
+      for (const id of [...live.keys()]) {
+        await deleteAssignmentEvent(id, notifyRemoved);
+        live.delete(id);
+      }
+    }
+    await persist();
+    return { created: false, invited: 0, reason: "No workers are assigned to this job yet." };
   }
 
   if (!isConfigured()) {
-    await job.save();
+    await persist();
     return {
       created: false,
+      invited: 0,
       reason:
         "Google Calendar is not configured (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN in server/.env - see README).",
     };
   }
 
-  // The actual gate: no invite of any kind until every assigned worker has
-  // a payout entered - see this file's header comment for why.
-  const payouts = fullTeam.map((w) => payoutFor(job, w));
-  if (payouts.some((p) => p == null)) {
-    await job.save();
+  let invited = 0;
+  const problems = [];
+
+  try {
+    const ready = (w) => payoutFor(job, w) != null;
+    const pay = (w) => Number(payoutFor(job, w));
+    const emailOf = (w) => (w.email || "").toLowerCase();
+    const byEmail = new Map(fullTeam.filter((w) => w.email).map((w) => [emailOf(w), w]));
+    const byId = new Map(fullTeam.map((w) => [String(w._id), w]));
+
+    // 1. Read what's on the calendar now.
+    let shared = null; // { entry, event }
+    const personal = new Map(); // worker id -> { entry, event }
+    for (const entry of [...live.values()]) {
+      const event = await getEvent(entry.eventId);
+      if (!event) {
+        live.delete(entry.eventId); // gone from Google - recreated below if still needed
+        continue;
+      }
+      if (entry.workerId) {
+        const id = String(entry.workerId);
+        if (!byId.has(id)) {
+          await deleteAssignmentEvent(entry.eventId, notifyRemoved); // worker left the team
+          live.delete(entry.eventId);
+        } else if (personal.has(id)) {
+          await deleteAssignmentEvent(entry.eventId, false); // stray duplicate
+          live.delete(entry.eventId);
+        } else {
+          personal.set(id, { entry, event });
+        }
+      } else if (!shared) {
+        shared = { entry, event };
+      } else {
+        await deleteAssignmentEvent(entry.eventId, false); // stray duplicate
+        live.delete(entry.eventId);
+      }
+    }
+
+    // 2. Who is on the shared event, and which payout it stands for.
+    const members = [];
+    const dropEmails = new Set(); // guests who are no longer on the team
+    if (shared) {
+      for (const a of shared.event.attendees || []) {
+        if (!a.email || a.self || a.organizer) continue;
+        const w = byEmail.get(a.email.toLowerCase());
+        if (w) members.push(w);
+        else dropEmails.add(a.email.toLowerCase());
+      }
+    }
+    let sharedAmount = shared?.entry.amount ?? null;
+    let movingOut = []; // members whose payout no longer matches the shared one
+    if (shared) {
+      const readyMembers = members.filter(ready);
+      if (readyMembers.length > 0) {
+        const counts = new Map();
+        for (const m of readyMembers) counts.set(pay(m), (counts.get(pay(m)) || 0) + 1);
+        const best = Math.max(...counts.values());
+        const top = [...counts.keys()].filter((p) => counts.get(p) === best);
+        sharedAmount = sharedAmount != null && top.includes(Number(sharedAmount)) ? Number(sharedAmount) : top[0];
+        movingOut = readyMembers.filter((m) => pay(m) !== sharedAmount);
+      }
+    }
+    const staying = members.filter((m) => !movingOut.includes(m));
+
+    // Nobody left on the shared event - it goes.
+    if (shared && staying.length === 0) {
+      await deleteAssignmentEvent(shared.entry.eventId, notifyRemoved);
+      live.delete(shared.entry.eventId);
+      shared = null;
+    }
+
+    // 3. Who still needs an invite, and into which event.
+    const placeable = fullTeam.filter(
+      (w) => w.email && ready(w) && !staying.includes(w) && !personal.has(String(w._id))
+    );
+    const noEmail = fullTeam.filter((w) => !w.email && !staying.includes(w) && !personal.has(String(w._id)));
+    const pending = fullTeam.filter((w) => !ready(w) && !staying.includes(w) && !personal.has(String(w._id)));
+    const toAdd = [];
+    const toPersonal = [];
+    let newShared = [];
+    if (shared) {
+      for (const w of placeable) (pay(w) === sharedAmount ? toAdd : toPersonal).push(w);
+    } else if (personal.size === 0 && placeable.length > 0 && placeable.every((w) => pay(w) === pay(placeable[0]))) {
+      newShared = placeable; // first invite for the team: everyone on the same pay shares one event
+    } else {
+      toPersonal.push(...placeable);
+    }
+
+    // 4. Update what exists, in place.
+    if (shared) {
+      const payoutView = sharedAmount != null ? { mode: "shared", amount: sharedAmount } : undefined;
+      await updateEventFields(shared.event, job, fullTeam, [...staying, ...toAdd].map((w) => w.name), payoutView);
+      const removeEmails = new Set([...dropEmails, ...movingOut.map(emailOf)]);
+      if (removeEmails.size > 0 || toAdd.length > 0) {
+        await changeAttendees(shared.event, removeEmails, toAdd, toAdd.length > 0 || notifyRemoved);
+        invited += toAdd.length;
+      }
+      shared.entry.amount = sharedAmount;
+    }
+    for (const [id, { event }] of personal) {
+      const w = byId.get(id);
+      const payoutView = ready(w) ? { mode: "single", amount: pay(w) } : undefined;
+      await updateEventFields(event, job, fullTeam, [w.name], payoutView);
+    }
+
+    // 5. Create what's missing.
+    if (newShared.length > 0) {
+      const amount = pay(newShared[0]);
+      const r = await createAssignmentEvent(job, fullTeam, { attendees: newShared, payoutView: { mode: "shared", amount } });
+      if (r.created) {
+        live.set(r.eventId, { eventId: r.eventId, htmlLink: r.htmlLink, workerId: null, amount });
+        invited += newShared.length;
+      } else {
+        problems.push(r.reason);
+      }
+    }
+    for (const w of toPersonal) {
+      const r = await createAssignmentEvent(job, fullTeam, {
+        attendees: [w],
+        payoutView: { mode: "single", amount: pay(w) },
+      });
+      if (r.created) {
+        live.set(r.eventId, { eventId: r.eventId, htmlLink: r.htmlLink, workerId: w._id, amount: null });
+        invited += 1;
+      } else {
+        problems.push(`${w.name}: ${r.reason}`);
+      }
+    }
+
+    await persist();
+
+    const entries = [...live.values()];
+    const personalCount = entries.filter((e) => e.workerId).length;
+    const notes = [];
+    if (entries.length === 0 && pending.length > 0) {
+      notes.push("Waiting for a payout to be entered for every assigned worker before sending calendar invites.");
+    } else if (pending.length > 0) {
+      notes.push(`Waiting for a payout for ${pending.map((w) => w.name).join(", ")} before inviting them`);
+    }
+    if (noEmail.length > 0) notes.push(`${noEmail.map((w) => w.name).join(", ")}: no email address to invite`);
+    if (problems.length > 0) notes.push(`could not be invited: ${problems.join("; ")}`);
+
     return {
-      created: false,
-      reason: "Waiting for a payout to be entered for every assigned worker before sending calendar invites.",
+      created: entries.length > 0,
+      invited,
+      personalized: personalCount > 0 && personalCount === entries.length,
+      count: personalCount,
+      htmlLink: entries[0]?.htmlLink,
+      usedDefaultTime: !job.scheduledStart,
+      reason: notes.length > 0 ? notes.join("; ") : undefined,
     };
+  } catch (err) {
+    await persist();
+    return { created: live.size > 0, invited, reason: err.message };
   }
-
-  const allSameAmount = payouts.every((p) => Number(p) === Number(payouts[0]));
-
-  if (allSameAmount) {
-    const result = await createAssignmentEvent(job, fullTeam, {
-      payoutView: { mode: "shared", amount: payouts[0] },
-    });
-    if (result.created) {
-      job.googleCalendar.events.push({ eventId: result.eventId, htmlLink: result.htmlLink, workerId: null });
-    }
-    await job.save();
-    return result;
-  }
-
-  // Payouts differ - one personal event per worker, each invited alone, so
-  // nobody can see a teammate's figure in a shared invite.
-  const perWorkerResults = [];
-  for (const worker of fullTeam) {
-    const result = await createAssignmentEvent(job, fullTeam, {
-      attendees: [worker],
-      payoutView: { mode: "single", amount: payoutFor(job, worker) },
-    });
-    if (result.created) {
-      job.googleCalendar.events.push({ eventId: result.eventId, htmlLink: result.htmlLink, workerId: worker._id });
-    }
-    perWorkerResults.push(result);
-  }
-  await job.save();
-
-  const created = perWorkerResults.filter((r) => r.created);
-  const failed = perWorkerResults.filter((r) => !r.created);
-  if (created.length === 0) {
-    return { created: false, reason: failed[0]?.reason || "Could not create any calendar invites." };
-  }
-  return {
-    created: true,
-    personalized: true,
-    count: created.length,
-    htmlLink: created[0].htmlLink,
-    usedDefaultTime: created[0].usedDefaultTime,
-    reason:
-      failed.length > 0
-        ? `${failed.length} invite(s) could not be sent: ${failed.map((f) => f.reason).join("; ")}`
-        : undefined,
-  };
 }
 
 /**
  * Cancels a previously created assignment event (e.g. on unassign/delete).
  * Silently does nothing if not configured or there's no event to cancel.
  */
-export async function deleteAssignmentEvent(eventId) {
+export async function deleteAssignmentEvent(eventId, notifyGuests = true) {
   if (!isConfigured() || !eventId) return { deleted: false };
 
   try {
@@ -592,7 +812,7 @@ export async function deleteAssignmentEvent(eventId) {
       return calendar.events.delete({
         calendarId: process.env.GOOGLE_CALENDAR_ID || "primary",
         eventId,
-        sendUpdates: "all",
+        sendUpdates: notifyGuests ? "all" : "none",
       });
     });
     return { deleted: true };

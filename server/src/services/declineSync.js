@@ -96,7 +96,7 @@ async function checkOneJob(job, attendeesByEvent) {
   // Re-syncs (or, if nobody's left, clears) the calendar invite(s) to
   // match the now-smaller team.
   const remaining = await Worker.find({ _id: { $in: job.assignedWorkers.map((a) => a.worker) } });
-  await syncAssignmentEvents(job, remaining);
+  await syncAssignmentEvents(job, remaining, { notifyRemoved: false });
 
   // Not the hidden maintenance login (see services/auth.js) - it never gets these emails.
   const admins = await User.find({ hidden: { $ne: true } }, "email");
