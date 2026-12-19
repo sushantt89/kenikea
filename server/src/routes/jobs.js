@@ -1,6 +1,8 @@
 import { Router } from "express";
 import Job from "../models/Job.js";
 import Worker from "../models/Worker.js";
+import JobPhoto from "../models/JobPhoto.js";
+import crypto from "crypto";
 import { scrapeJob, HttpError } from "../services/scraper.js";
 import { rankCandidates, requiredWorkerCount } from "../services/assignment.js";
 import { syncAssignmentEvents, deleteAssignmentEvent, deleteDeclinedEvents } from "../services/googleCalendar.js";
@@ -234,6 +236,7 @@ router.delete("/:id", async (req, res, next) => {
       if (ev.eventId) await deleteAssignmentEvent(ev.eventId);
     }
     await deleteDeclinedEvents(job);
+    await JobPhoto.deleteMany({ job: job._id });
     await job.deleteOne();
 
     res.json({ ok: true });
@@ -348,6 +351,92 @@ router.put("/:id/payout/:workerId", async (req, res, next) => {
 
     const populated = await job.populate("assignedWorkers.worker", WORKER_POPULATE);
     res.json({ job: populated, calendarEvent });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---- On-site photos (uploaded through the public link in the calendar invite,
+// see routes/publicPhotos.js). Stored in the database against the job.
+
+const toDataUrl = (type, buf) => `data:${type};base64,${buf.toString("base64")}`;
+
+// GET /api/jobs/:id/photos - thumbnails + the job's upload token
+router.get("/:id/photos", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Job not found" });
+    const job = await Job.findById(req.params.id).select("photoToken photoCount photosSyncedAt");
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    if (!job.photoToken) {
+      job.photoToken = crypto.randomBytes(18).toString("base64url");
+      await job.save();
+    }
+    const photos = await JobPhoto.find({ job: job._id }).select("-data").sort({ createdAt: 1 });
+    res.json({
+      token: job.photoToken,
+      syncedAt: job.photosSyncedAt,
+      photos: photos.map((p) => ({
+        id: p._id,
+        jobId: p.jobId,
+        uploader: p.uploader,
+        size: p.size,
+        contentType: p.contentType,
+        createdAt: p.createdAt,
+        thumb: toDataUrl("image/jpeg", p.thumb),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/jobs/:id/photos/:photoId - the full-size photo
+router.get("/:id/photos/:photoId", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id) || !isObjectId(req.params.photoId)) {
+      return res.status(404).json({ error: "Photo not found" });
+    }
+    const photo = await JobPhoto.findOne({ _id: req.params.photoId, job: req.params.id });
+    if (!photo) return res.status(404).json({ error: "Photo not found" });
+    res.set("Content-Type", photo.contentType);
+    res.set("Cache-Control", "private, max-age=3600");
+    res.send(photo.data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function refreshPhotoCount(jobId, extra = {}) {
+  const count = await JobPhoto.countDocuments({ job: jobId });
+  await Job.updateOne({ _id: jobId }, { $set: { photoCount: count, ...extra } });
+  return count;
+}
+
+// DELETE /api/jobs/:id/photos/:photoId
+router.delete("/:id/photos/:photoId", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id) || !isObjectId(req.params.photoId)) {
+      return res.status(404).json({ error: "Photo not found" });
+    }
+    const result = await JobPhoto.deleteOne({ _id: req.params.photoId, job: req.params.id });
+    if (result.deletedCount === 0) return res.status(404).json({ error: "Photo not found" });
+    const count = await refreshPhotoCount(req.params.id);
+    res.json({ ok: true, count });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/jobs/:id/photos/synced - the admin has copied the photos to
+// Beehiive: clear them from the app.
+router.post("/:id/photos/synced", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Job not found" });
+    const job = await Job.findById(req.params.id).select("_id");
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    await JobPhoto.deleteMany({ job: job._id });
+    await refreshPhotoCount(job._id, { photosSyncedAt: new Date() });
+    res.json({ ok: true, count: 0 });
   } catch (err) {
     next(err);
   }

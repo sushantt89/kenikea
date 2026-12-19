@@ -182,6 +182,14 @@ const JobSchema = new Schema(
     // otherwise they're excluded from every other view.
     archived: { type: Boolean, default: false },
     archivedAt: { type: Date, default: null },
+    // On-site photos (see models/JobPhoto.js, routes/publicPhotos.js). The
+    // token is the secret in the job's "Take / upload photos" link that goes
+    // into its calendar invite; photoCount is kept in step with the photos
+    // stored, and photosSyncedAt is when the admin last cleared them after
+    // copying them to Beehiive.
+    photoToken: { type: String, default: undefined },
+    photoCount: { type: Number, default: 0 },
+    photosSyncedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -191,5 +199,6 @@ JobSchema.index({ archived: 1, createdAt: -1 });
 JobSchema.index({ scheduledStart: 1 });
 JobSchema.index({ "assignedWorkers.worker": 1 });
 JobSchema.index({ status: 1 });
+JobSchema.index({ photoToken: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model("Job", JobSchema);

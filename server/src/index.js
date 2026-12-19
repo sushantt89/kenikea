@@ -11,6 +11,8 @@ import workersRouter from "./routes/workers.js";
 import jobsRouter from "./routes/jobs.js";
 import notificationsRouter from "./routes/notifications.js";
 import pushRouter from "./routes/push.js";
+import publicPhotosRouter from "./routes/publicPhotos.js";
+import { rememberOrigin } from "./utils/appOrigin.js";
 import { isPushConfigured } from "./services/push.js";
 import { checkCalendarDeclines } from "./services/declineSync.js";
 import { checkNewAvailabilitySubmissions } from "./services/availabilitySync.js";
@@ -29,6 +31,9 @@ const app = express();
 app.set("trust proxy", 1);
 
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
+// Public photo upload (the link in a calendar invite) - must come BEFORE the
+// global 1mb JSON parser below, since it brings its own larger limit.
+app.use("/api/public/photos", publicPhotosRouter);
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
@@ -37,7 +42,7 @@ app.get("/api/health", (req, res) => res.json({ ok: true }));
 // see routes/auth.js) - everything else requires being logged in.
 app.use("/api/auth", authRouter);
 app.use("/api/workers", requireAuth, workersRouter);
-app.use("/api/jobs", requireAuth, jobsRouter);
+app.use("/api/jobs", requireAuth, rememberOrigin, jobsRouter);
 app.use("/api/notifications", requireAuth, notificationsRouter);
 app.use("/api/push", requireAuth, pushRouter);
 

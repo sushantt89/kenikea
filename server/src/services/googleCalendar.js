@@ -1,4 +1,6 @@
 import { google } from "googleapis";
+import crypto from "crypto";
+import { getAppOrigin } from "../utils/appOrigin.js";
 import { WORK_AREA_COLOR_IDS, timezoneForWorkArea } from "../utils/workAreas.js";
 import { formatAssignedTitle } from "../utils/jobTitle.js";
 import { cleanAddress } from "../utils/address.js";
@@ -161,6 +163,10 @@ function descriptionBullets(text) {
 // formatDescriptionHtml) is shown bold in the calendar description.
 const BOLD_MARK = "\u0001";
 
+// A line starting with this is a link: LINK_MARK + url + LINK_SEP + label.
+const LINK_MARK = "\u0002";
+const LINK_SEP = "\u0003";
+
 const escapeHtml = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Google Calendar descriptions can contain basic HTML (<b>, <br>, ...), and
@@ -170,6 +176,10 @@ function formatDescriptionHtml(lines) {
   return lines
     .map((line) => {
       if (line.startsWith(BOLD_MARK)) return `<b>${escapeHtml(line.slice(1))}</b>`;
+      if (line.startsWith(LINK_MARK)) {
+        const [url, label] = line.slice(1).split(LINK_SEP);
+        return `<a href="${escapeHtml(url).replace(/"/g, "&quot;")}">${escapeHtml(label || url)}</a>`;
+      }
       const html = escapeHtml(line);
       // Like the job page: the note in brackets after a product code,
       // e.g. "1 x 70616561 (2 pkgs) - ...", is italic.
@@ -302,6 +312,12 @@ function buildDescription(job, team, payoutView, teamSize = team.length) {
     payItems.push(`Worker payout: $${Number(payoutView.amount).toFixed(2)}`);
   }
   pushSection(lines, "Pay for this job", payItems);
+
+  // Link to the page where the team can take / upload photos of the job.
+  const origin = getAppOrigin();
+  if (job.photoToken && origin) {
+    pushRawSection(lines, "Photos", [`${LINK_MARK}${origin}/photos/${job.photoToken}${LINK_SEP}Take / upload photos`]);
+  }
 
   // No "Source: <link>" line anymore - that Beehiive URL isn't something a
   // worker needs to see on their calendar invite.
@@ -609,6 +625,9 @@ async function changeAttendees(event, removeEmails, addWorkers, notify) {
 export async function syncAssignmentEvents(job, team, options = {}) {
   const notifyRemoved = options.notifyRemoved !== false;
   const fullTeam = (team || []).filter(Boolean);
+
+  // Every invite carries the job's photo-upload link (saved by persist below).
+  if (!job.photoToken) job.photoToken = crypto.randomBytes(18).toString("base64url");
 
   const live = new Map(
     (job.googleCalendar?.events || [])

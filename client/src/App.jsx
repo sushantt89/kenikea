@@ -5,6 +5,7 @@ import Home from "./pages/Home.jsx";
 import Jobs from "./pages/Jobs.jsx";
 import Workers from "./pages/Workers.jsx";
 import Login from "./pages/Login.jsx";
+import PhotoUpload from "./pages/PhotoUpload.jsx";
 import ForgotPassword from "./pages/ForgotPassword.jsx";
 import ResetPassword from "./pages/ResetPassword.jsx";
 import Settings from "./pages/Settings.jsx";
@@ -35,7 +36,7 @@ export default function App() {
 
   if (loading) return null;
 
-  const isBarePage = BARE_PAGES.includes(location.pathname);
+  const isBarePage = BARE_PAGES.includes(location.pathname) || location.pathname.startsWith("/photos/");
 
   return (
     <div className="app-shell">
@@ -52,6 +53,8 @@ export default function App() {
               password via the emailed token, independent of any existing
               session. */}
           <Route path="/reset-password" element={<ResetPassword />} />
+          {/* Public - the link in a job's calendar invite; no login. */}
+          <Route path="/photos/:token" element={<PhotoUpload />} />
           <Route
             path="/"
             element={

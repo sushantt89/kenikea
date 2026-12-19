@@ -131,6 +131,22 @@ export const setWorkerPayout = (id, workerId, payout) =>
 export const unassignWorkerFromJob = (id, workerId) =>
   request(`/jobs/${id}/unassign-worker/${workerId}`, { method: "POST" });
 export const resendCalendarInvites = (id) => request(`/jobs/${id}/resend-invites`, { method: "POST" });
+
+// On-site photos (see components/JobPhotos.jsx and pages/PhotoUpload.jsx)
+export const getJobPhotos = (id) => request(`/jobs/${id}/photos`);
+export const deleteJobPhoto = (id, photoId) => request(`/jobs/${id}/photos/${photoId}`, { method: "DELETE" });
+export const markJobPhotosSynced = (id) => request(`/jobs/${id}/photos/synced`, { method: "POST" });
+export async function fetchJobPhotoBlob(id, photoId) {
+  const res = await fetch(`${BASE}/jobs/${id}/photos/${photoId}`, {
+    headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+  });
+  if (!res.ok) throw new Error("Could not load the photo.");
+  return res.blob();
+}
+// Public (no login) - used by the page behind the calendar invite's link.
+export const getPublicPhotoInfo = (token) => request(`/public/photos/${encodeURIComponent(token)}`);
+export const uploadPublicPhoto = (token, data) =>
+  request(`/public/photos/${encodeURIComponent(token)}`, { method: "POST", body: JSON.stringify(data) });
 export const unassignJob = (id) => request(`/jobs/${id}/unassign`, { method: "POST" });
 export const completeJob = (id) => request(`/jobs/${id}/complete`, { method: "POST" });
 export const archiveJob = (id) => request(`/jobs/${id}/archive`, { method: "POST" });

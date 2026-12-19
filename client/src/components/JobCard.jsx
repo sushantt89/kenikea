@@ -14,6 +14,7 @@ import {
   unarchiveJob,
 } from "../api.js";
 import JobDraftForm from "./JobDraftForm.jsx";
+import JobPhotos from "./JobPhotos.jsx";
 import { normalizeScore, scoreColor } from "../utils/scoreScale.js";
 import { requiredWorkerCount } from "../utils/team.js";
 import { WORK_AREA_SWATCH, timezoneForWorkArea, currencyForWorkArea, CURRENCY_SYMBOL } from "../utils/workAreas.js";
@@ -670,6 +671,8 @@ export default function JobCard({ job, onChange, highlighted }) {
           </a>
         </p>
       )}
+
+      {(assignedWorkers.length > 0 || job.photoCount > 0) && <JobPhotos job={job} onChange={onChange} />}
 
       <div className="job-actions">
         {job.status !== "Completed" && (
