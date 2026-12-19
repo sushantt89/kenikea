@@ -68,7 +68,8 @@ export function AuthProvider({ children }) {
       setAuthToken(null);
       setUser(null);
       const standalonePublicPaths = ["/login", "/forgot-password", "/reset-password"];
-      if (!standalonePublicPaths.includes(window.location.pathname)) {
+      const path = window.location.pathname;
+      if (!standalonePublicPaths.includes(path) && !path.startsWith("/photos/")) {
         navigate("/login");
       }
     }
