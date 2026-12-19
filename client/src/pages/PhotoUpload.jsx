@@ -14,14 +14,20 @@ function readName() {
 }
 
 // Public page opened from the link in a job's calendar invite: the team takes
-// or picks photos and they're stored against that job.
+// or picks photos, can remove any they don't want, then sends them all at
+// once - they're stored against that job.
 export default function PhotoUpload() {
   const { token } = useParams();
   const [info, setInfo] = useState(null);
   const [error, setError] = useState("");
   const [name, setName] = useState(readName);
+  // Photos chosen but not sent yet: { id, file, preview, status: "ready" | "sending" | "error", error }
   const [items, setItems] = useState([]);
+  const [sent, setSent] = useState(0);
+  const [sending, setSending] = useState(false);
   const nextId = useRef(1);
+  const itemsRef = useRef([]);
+  itemsRef.current = items;
 
   useEffect(() => {
     getPublicPhotoInfo(token)
@@ -29,36 +35,59 @@ export default function PhotoUpload() {
       .catch((err) => setError(err.message));
   }, [token]);
 
+  useEffect(
+    () => () => itemsRef.current.forEach((it) => URL.revokeObjectURL(it.preview)),
+    []
+  );
+
   function setItem(id, patch) {
     setItems((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   }
 
-  async function handleFiles(e) {
+  function handleFiles(e) {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (files.length === 0) return;
+    const added = files.map((file) => ({
+      id: nextId.current++,
+      file,
+      preview: URL.createObjectURL(file),
+      status: "ready",
+      error: "",
+    }));
+    setItems((list) => [...list, ...added]);
+  }
+
+  function handleRemove(item) {
+    URL.revokeObjectURL(item.preview);
+    setItems((list) => list.filter((it) => it.id !== item.id));
+  }
+
+  async function handleSend() {
+    const queue = itemsRef.current.filter((it) => it.status !== "sending");
+    if (queue.length === 0) return;
     try {
       localStorage.setItem(NAME_KEY, name);
     } catch {
       // not important
     }
-    const added = files.map((file) => ({ id: nextId.current++, file, status: "waiting", error: "" }));
-    setItems((list) => [...list, ...added]);
-
-    for (const it of added) {
-      setItem(it.id, { status: "uploading" });
+    setSending(true);
+    for (const it of queue) {
+      setItem(it.id, { status: "sending", error: "" });
       try {
         const { photo, thumb } = await prepareImage(it.file);
         await uploadPublicPhoto(token, { photo, thumb, name: name.trim() });
-        setItem(it.id, { status: "done" });
+        URL.revokeObjectURL(it.preview);
+        setItems((list) => list.filter((x) => x.id !== it.id));
+        setSent((n) => n + 1);
       } catch (err) {
         setItem(it.id, { status: "error", error: err.message });
       }
     }
+    setSending(false);
   }
 
-  const done = items.filter((i) => i.status === "done").length;
-  const busy = items.some((i) => i.status === "waiting" || i.status === "uploading");
+  const failed = items.filter((i) => i.status === "error").length;
 
   return (
     <div className="login-page">
@@ -79,7 +108,7 @@ export default function PhotoUpload() {
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
             </label>
 
-            <label className="btn btn-primary photo-upload-btn">
+            <label className="btn photo-upload-btn">
               Take photo
               <input type="file" accept="image/*" capture="environment" onChange={handleFiles} hidden />
             </label>
@@ -90,20 +119,40 @@ export default function PhotoUpload() {
 
             {items.length > 0 && (
               <>
-                <p className="muted small">
-                  {busy ? "Uploading..." : `${done} photo${done === 1 ? "" : "s"} sent`}
-                </p>
-                <ul className="photo-upload-list">
+                <div className="photo-upload-grid">
                   {items.map((it) => (
-                    <li key={it.id}>
-                      <span className="photo-upload-file">{it.file.name || "Photo"}</span>
-                      <span className={`photo-upload-status photo-upload-${it.status}`}>
-                        {it.status === "done" ? "Sent" : it.status === "error" ? it.error : "Sending..."}
-                      </span>
-                    </li>
+                    <div key={it.id} className={`photo-upload-tile photo-upload-${it.status}`}>
+                      <img src={it.preview} alt="Selected photo" />
+                      {it.status === "sending" ? (
+                        <span className="photo-upload-badge">Sending...</span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="photo-upload-remove"
+                          onClick={() => handleRemove(it)}
+                          disabled={sending}
+                          aria-label="Remove photo"
+                        >
+                          ×
+                        </button>
+                      )}
+                      {it.status === "error" && <span className="photo-upload-badge photo-upload-badge-error">Failed</span>}
+                    </div>
                   ))}
-                </ul>
+                </div>
+                {failed > 0 && !sending && (
+                  <p className="form-error">{failed} photo{failed === 1 ? "" : "s"} failed to send - tap Send to try again.</p>
+                )}
+                <button className="btn btn-primary photo-upload-btn" onClick={handleSend} disabled={sending}>
+                  {sending ? "Sending..." : `Send ${items.length} photo${items.length === 1 ? "" : "s"}`}
+                </button>
               </>
+            )}
+
+            {sent > 0 && !sending && items.length === 0 && (
+              <p className="photo-upload-done">
+                {sent} photo{sent === 1 ? "" : "s"} sent. You can add more.
+              </p>
             )}
           </>
         )}
