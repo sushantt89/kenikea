@@ -35,7 +35,7 @@ async function findJob(token) {
 router.get("/:token", async (req, res, next) => {
   try {
     const job = await findJob(req.params.token);
-    if (!job) return res.status(404).json({ error: "This photo link is not valid any more." });
+    if (!job) return res.status(404).json({ error: "This upload link is not valid any more." });
     const { jobId } = splitJobTitle(job.title);
     res.json({ jobId: jobId || "", count: job.photoCount || 0 });
   } catch (err) {
@@ -47,11 +47,11 @@ router.get("/:token", async (req, res, next) => {
 router.post("/:token", async (req, res, next) => {
   try {
     const job = await findJob(req.params.token);
-    if (!job) return res.status(404).json({ error: "This photo link is not valid any more." });
+    if (!job) return res.status(404).json({ error: "This upload link is not valid any more." });
 
     const { photo, thumb, name, filename } = req.body || {};
     if (typeof photo !== "string") {
-      return res.status(400).json({ error: "No photo received." });
+      return res.status(400).json({ error: "No file received." });
     }
     const data = Buffer.from(photo, "base64");
     const contentType = imageType(data);
@@ -59,15 +59,15 @@ router.post("/:token", async (req, res, next) => {
     // A PDF has no preview image; every photo needs a JPEG one.
     const thumbData = !isPdf && typeof thumb === "string" ? Buffer.from(thumb, "base64") : Buffer.alloc(0);
     if (!contentType || (!isPdf && imageType(thumbData) !== "image/jpeg")) {
-      return res.status(400).json({ error: "That file is not supported (photo or PDF only)." });
+      return res.status(400).json({ error: "That file is not supported (photos or PDFs only)." });
     }
     if (data.length > (isPdf ? MAX_PDF_BYTES : MAX_PHOTO_BYTES) || thumbData.length > MAX_THUMB_BYTES) {
-      return res.status(413).json({ error: "That photo is too large." });
+      return res.status(413).json({ error: "That file is too large." });
     }
 
     const existing = await JobPhoto.countDocuments({ job: job._id });
     if (existing >= MAX_PHOTOS_PER_JOB) {
-      return res.status(409).json({ error: `This job already has ${MAX_PHOTOS_PER_JOB} photos.` });
+      return res.status(409).json({ error: `This job already has ${MAX_PHOTOS_PER_JOB} attachments.` });
     }
 
     const { jobId } = splitJobTitle(job.title);

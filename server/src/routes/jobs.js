@@ -3,6 +3,7 @@ import Job from "../models/Job.js";
 import Worker from "../models/Worker.js";
 import JobPhoto from "../models/JobPhoto.js";
 import crypto from "crypto";
+import { pendingPhotoTotals, getPhotoSyncRun, startPhotoSync } from "../services/photoSync.js";
 import { scrapeJob, HttpError } from "../services/scraper.js";
 import { rankCandidates, requiredWorkerCount } from "../services/assignment.js";
 import { syncAssignmentEvents, deleteAssignmentEvent, deleteDeclinedEvents } from "../services/googleCalendar.js";
@@ -129,6 +130,32 @@ router.get("/", async (req, res, next) => {
     const hasAnyJobs = total > 0 ? true : Boolean(await Job.exists({}));
     res.json({ items, total, page, pageSize, pageCount, hasAnyJobs });
   } catch (err) {
+    next(err);
+  }
+});
+
+// ---- Sending the on-site photos / PDFs to Beehiive as job attachments
+// (see services/photoSync.js). One run at a time; the page polls GET.
+
+// GET /api/jobs/photos/sync - what's waiting + the latest run's progress
+router.get("/photos/sync", async (req, res, next) => {
+  try {
+    res.json({ pending: await pendingPhotoTotals(), run: getPhotoSyncRun() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/jobs/photos/sync - body: { jobId? } (a job's database id) to
+// sync just that job, otherwise every job with photos waiting.
+router.post("/photos/sync", async (req, res, next) => {
+  try {
+    const only = req.body?.jobId;
+    if (only && !isObjectId(only)) return res.status(400).json({ error: "Invalid job id" });
+    await startPhotoSync(only || undefined);
+    res.json({ pending: await pendingPhotoTotals(), run: getPhotoSyncRun() });
+  } catch (err) {
+    if (err.status === 409) return res.status(409).json({ error: err.message });
     next(err);
   }
 });

@@ -316,7 +316,7 @@ function buildDescription(job, team, payoutView, teamSize = team.length) {
   // Link to the page where the team can take / upload photos of the job.
   const origin = getAppOrigin();
   if (job.photoToken && origin) {
-    pushRawSection(lines, "Photos", [`${LINK_MARK}${origin}/photos/${job.photoToken}${LINK_SEP}Take / upload photos`]);
+    pushRawSection(lines, "Attachments", [`${LINK_MARK}${origin}/photos/${job.photoToken}${LINK_SEP}Take / upload attachments`]);
   }
 
   // No "Source: <link>" line anymore - that Beehiive URL isn't something a

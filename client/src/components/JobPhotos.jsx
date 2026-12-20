@@ -3,6 +3,7 @@ import { getJobPhotos, fetchJobPhotoBlob, deleteJobPhoto, markJobPhotosSynced } 
 import { makeZip } from "../utils/zip.js";
 import { splitJobTitle } from "../utils/jobTitle.js";
 import { useToast } from "../toast/ToastContext.jsx";
+import BeehiiveSyncModal from "./BeehiiveSyncModal.jsx";
 
 // On-site photos for one job: sent from the link in its calendar invite,
 // stored against the job, viewed/downloaded here, then cleared once they've
@@ -13,6 +14,7 @@ export default function JobPhotos({ job, onChange }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState(null); // { id, url }
+  const [syncing, setSyncing] = useState(false);
 
   const { jobId } = splitJobTitle(job.title);
   const label = jobId || String(job._id).slice(-6);
@@ -51,7 +53,7 @@ export default function JobPhotos({ job, onChange }) {
   }
 
   async function handleDelete(photoId) {
-    if (!window.confirm("Delete this photo?")) return;
+    if (!window.confirm("Delete this attachment?")) return;
     try {
       await deleteJobPhoto(job._id, photoId);
       setViewing(null);
@@ -82,7 +84,7 @@ export default function JobPhotos({ job, onChange }) {
       const url = URL.createObjectURL(makeZip(files));
       const a = document.createElement("a");
       a.href = url;
-      a.download = `job-${label}-photos.zip`;
+      a.download = `job-${label}-attachments.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -95,13 +97,13 @@ export default function JobPhotos({ job, onChange }) {
   }
 
   async function handleSynced() {
-    if (!window.confirm(`Mark job ${label}'s photos as synced to Beehiive? This deletes all ${count} photo(s) from the app.`)) return;
+    if (!window.confirm(`Mark job ${label}'s attachments as synced to Beehiive? This deletes all ${count} attachment(s) from the app.`)) return;
     setBusy(true);
     try {
       await markJobPhotosSynced(job._id);
       await load();
       onChange?.();
-      showToast("Photos cleared", "success");
+      showToast("Attachments cleared", "success");
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -113,16 +115,16 @@ export default function JobPhotos({ job, onChange }) {
     const url = `${window.location.origin}/photos/${data.token}`;
     try {
       await navigator.clipboard.writeText(url);
-      showToast("Photo link copied", "success");
+      showToast("Upload link copied", "success");
     } catch {
-      window.prompt("Photo link", url);
+      window.prompt("Upload link", url);
     }
   }
 
   return (
     <div className="job-photos">
       <button className="btn btn-small" onClick={() => setOpen((o) => !o)}>
-        {open ? "Hide photos" : `Photos${count ? ` (${count})` : ""}`}
+        {open ? "Hide attachments" : `Attachments${count ? ` (${count})` : ""}`}
       </button>
 
       {open && (
@@ -133,7 +135,7 @@ export default function JobPhotos({ job, onChange }) {
             <>
               {data.photos.length === 0 ? (
                 <p className="muted small">
-                  {data.syncedAt ? "All photos synced." : "No photos yet."}
+                  {data.syncedAt ? "All attachments synced." : "No attachments yet."}
                 </p>
               ) : (
                 <div className="job-photos-grid">
@@ -157,18 +159,32 @@ export default function JobPhotos({ job, onChange }) {
                     <button className="btn btn-small btn-primary" onClick={handleDownloadAll} disabled={busy}>
                       Download all
                     </button>
+                    <button className="btn btn-small btn-primary" onClick={() => setSyncing(true)} disabled={busy}>
+                      Send to Beehiive
+                    </button>
                     <button className="btn btn-small" onClick={handleSynced} disabled={busy}>
                       Mark as synced
                     </button>
                   </>
                 )}
                 <button className="btn btn-small" onClick={handleCopyLink}>
-                  Copy photo link
+                  Copy upload link
                 </button>
               </div>
             </>
           )}
         </div>
+      )}
+
+      {syncing && (
+        <BeehiiveSyncModal
+          onlyJob={job}
+          onClose={() => {
+            setSyncing(false);
+            load();
+            onChange?.();
+          }}
+        />
       )}
 
       {viewing && (

@@ -1803,3 +1803,44 @@ table {
 .photo-upload-done {
   color: var(--success-text);
 }
+
+/* ---------- Sync photos to Beehiive (progress window) ---------- */
+.beehiive-sync h2 {
+  margin-top: 0;
+}
+.beehiive-sync-bar {
+  height: 10px;
+  border-radius: 6px;
+  background: var(--border);
+  overflow: hidden;
+  margin: 12px 0 6px;
+}
+.beehiive-sync-bar > div {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.4s ease;
+}
+.beehiive-sync-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.beehiive-sync-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.beehiive-sync-done > span:last-child {
+  color: var(--success-text);
+}
+.beehiive-sync-failed > span:last-child,
+.beehiive-sync-error {
+  color: var(--danger-text);
+}
+.beehiive-sync-ok {
+  color: var(--success-text);
+}

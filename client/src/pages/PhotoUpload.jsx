@@ -105,7 +105,7 @@ export default function PhotoUpload() {
     <div className="login-page">
       <div className="card login-card photo-upload">
         <img src="/wyelee-logo.png" alt="WyeLee" className="login-logo" />
-        <h1>Job photos &amp; PDFs</h1>
+        <h1>Job attachments</h1>
 
         {error ? (
           <div className="form-error">{error}</div>
