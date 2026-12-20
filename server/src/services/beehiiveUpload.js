@@ -107,7 +107,7 @@ function looksLoggedOut(html) {
   return /<input[^>]+type=["']password["']/i.test(html) || /\blog\s?in\b/i.test(html.slice(0, 3000));
 }
 
-async function getPage(url, jar) {
+async function getPage(url, jar, ajax = false) {
   const res = await timedFetch(url, {
     redirect: "follow",
     headers: {
@@ -115,7 +115,7 @@ async function getPage(url, jar) {
       ...CLIENT_HINTS,
       Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.9",
-      "X-Requested-With": "XMLHttpRequest",
+      ...(ajax ? { "X-Requested-With": "XMLHttpRequest" } : {}),
       Cookie: jar.header(),
     },
   });
@@ -125,16 +125,21 @@ async function getPage(url, jar) {
 
 /** Opens the job's page (and the attachment pages) and returns the one-time upload token. */
 async function fetchUploadToken(beehiiveJobId, jar) {
+  // The job page's "Add" attachment link opens .../attachments/edit, which
+  // is where the upload form (and its token) comes from.
   const urls = [
     `${ORIGIN}/jobs/${beehiiveJobId}`,
+    `${ORIGIN}/jobs/${beehiiveJobId}/attachments/edit`,
     `${ORIGIN}/jobs/${beehiiveJobId}/attachments`,
-    `${ORIGIN}/jobs/${beehiiveJobId}/attachments/attach`,
   ];
   for (const [i, url] of urls.entries()) {
-    const res = await getPage(url, jar);
+    const res = await getPage(url, jar, i > 0);
     if (res.status === 401 || res.status === 403) throw new BeehiiveSessionError("Beehiive login has expired.");
     if (res.status === 404 && i === 0) throw new Error(`Beehiive has no job ${beehiiveJobId}.`);
-    if (!res.ok) continue;
+    if (!res.ok) {
+      console.log(`[beehiive-upload] ${url} responded ${res.status}`);
+      continue;
+    }
     const html = await res.text();
     if (new URL(res.url).hostname !== HOST || (i === 0 && looksLoggedOut(html))) {
       throw new BeehiiveSessionError("Beehiive login has expired.");
