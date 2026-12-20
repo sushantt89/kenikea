@@ -333,9 +333,9 @@ Two kinds of link are supported:
   job.** Exactly like following a login link in a real browser tab keeps
   you logged in for direct links afterwards, `fetchViaBrowser()` saves the
   session cookies it ends up with (once login actually succeeded) to
-  `server/.beehiive-session.json` (`services/beehiiveSession.js` - a plain
-  local file, not committed to git, not stored in MongoDB, since it's
-  disposable server-local session state). The next time a **direct**
+  MongoDB (`services/beehiiveSession.js` - so it survives redeploys; a local
+  `server/.beehiive-session.json`, not committed to git, is also written as a
+  development fallback). The next time a **direct**
   `jobs.beehiive.com/jobs/...` link is pasted (no login token needed for
   those), the plain `fetch()` path reuses that saved cookie automatically -
   no browser, no delay, just a normal fast HTTP request. If that saved
@@ -898,18 +898,12 @@ top of the usual npm installs).
   up, which takes maybe 30-60 seconds. Fine for a small team tool, just
   don't be surprised by an occasional slow first load. Render's paid tiers
   remove this.
-- **The saved Beehiive session doesn't survive a restart.** Locally,
-  `server/.beehiive-session.json` sits on your disk and keeps working
-  indefinitely. Render's free/standard Web Services have an *ephemeral*
-  filesystem - anything written to disk is wiped every time the service
-  redeploys or restarts (including waking up from being asleep, on some
-  plans). In practice this means: after a redeploy, or after the service
-  has spun down and woken back up, the first Beehiive job link may ask for
-  a fresh login link again even if you pasted one recently. This isn't a
-  bug, it's a real limitation of free/ephemeral hosting - if it becomes
-  annoying, the fix would be storing that session in MongoDB instead of a
-  local file (a real but separate change from "make it live" - ask if you
-  want that done).
+- **The saved Beehiive session survives restarts.** It is stored in
+  MongoDB (`models/BeehiiveSession.js`), not on the server's disk - Render
+  wipes the disk on every redeploy, which used to log the app out of
+  Beehiive each time. You only need to open a fresh Beehiive login link
+  again when Beehiive itself expires the login. (Locally,
+  `server/.beehiive-session.json` is also written as a fallback.)
 
 ### 17.5 One extra step for MongoDB Atlas
 

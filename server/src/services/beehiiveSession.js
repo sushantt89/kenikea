@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import BeehiiveSession from "../models/BeehiiveSession.js";
 import { fileURLToPath } from "url";
 
 /**
@@ -81,21 +82,26 @@ export async function saveSessionCookies(cookies) {
     return;
   }
 
+  const payload = { savedAt: Date.now(), cookies: relevant };
+
+  // Best-effort only - if saving fails, the next direct-link scrape just
+  // won't have a session to reuse and falls back to needing a fresh login
+  // link, rather than the whole scrape erroring out over this.
+  // The database copy is the one that survives a redeploy (the host wipes
+  // the server's disk each time); the file is a local-development fallback.
   try {
-    await fs.writeFile(
-      SESSION_FILE,
-      JSON.stringify({ savedAt: Date.now(), cookies: relevant }, null, 2),
-      "utf8"
-    );
+    await BeehiiveSession.findByIdAndUpdate("main", payload, { upsert: true, new: true });
     console.log(
-      `[beehiive-session] saved ${relevant.length} cookie(s) to ${SESSION_FILE}:`,
+      `[beehiive-session] saved ${relevant.length} cookie(s) to the database:`,
       relevant.map((c) => c.name).join(", ")
     );
   } catch (err) {
-    // Best-effort only - if this fails, the next direct-link scrape just
-    // won't have a session to reuse and falls back to needing a fresh login
-    // link, rather than the whole scrape erroring out over this.
-    console.warn("[beehiive-session] could not save session cookies:", err.message);
+    console.warn("[beehiive-session] could not save session cookies to the database:", err.message);
+  }
+  try {
+    await fs.writeFile(SESSION_FILE, JSON.stringify(payload, null, 2), "utf8");
+  } catch (err) {
+    console.warn("[beehiive-session] could not save session cookies to the file:", err.message);
   }
 }
 
@@ -117,20 +123,28 @@ export async function saveSessionCookies(cookies) {
  * logged in".
  */
 export async function loadSessionCookieHeader(forHost) {
-  let raw;
+  let data = null;
   try {
-    raw = await fs.readFile(SESSION_FILE, "utf8");
-  } catch {
-    console.log(`[beehiive-session] no saved session file at ${SESSION_FILE} - nothing to reuse.`);
-    return null; // no saved session yet
+    const doc = await BeehiiveSession.findById("main").lean();
+    if (doc) data = { savedAt: doc.savedAt, cookies: doc.cookies || [] };
+  } catch (err) {
+    console.warn("[beehiive-session] could not read the saved session from the database:", err.message);
   }
 
-  let data;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    console.warn("[beehiive-session] saved session file is corrupt JSON - treating as no session.");
-    return null;
+  if (!data) {
+    let raw;
+    try {
+      raw = await fs.readFile(SESSION_FILE, "utf8");
+    } catch {
+      console.log("[beehiive-session] no saved session (database or file) - nothing to reuse.");
+      return null; // no saved session yet
+    }
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      console.warn("[beehiive-session] saved session file is corrupt JSON - treating as no session.");
+      return null;
+    }
   }
 
   const now = Date.now();
@@ -153,6 +167,11 @@ export async function loadSessionCookieHeader(forHost) {
  * message instead of silently retrying a cookie already known to be dead.
  */
 export async function clearSession() {
+  try {
+    await BeehiiveSession.deleteOne({ _id: "main" });
+  } catch {
+    // best effort
+  }
   try {
     await fs.unlink(SESSION_FILE);
   } catch {
