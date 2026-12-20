@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
 import { getPublicPhotoInfo, uploadPublicPhoto } from "../api.js";
-import { prepareImage } from "../utils/imageResize.js";
+import { prepareImage, toBase64 } from "../utils/imageResize.js";
+
+const isPdf = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
 
 const NAME_KEY = "photoUploaderName";
 
@@ -36,7 +38,7 @@ export default function PhotoUpload() {
   }, [token]);
 
   useEffect(
-    () => () => itemsRef.current.forEach((it) => URL.revokeObjectURL(it.preview)),
+    () => () => itemsRef.current.forEach((it) => it.preview && URL.revokeObjectURL(it.preview)),
     []
   );
 
@@ -51,7 +53,8 @@ export default function PhotoUpload() {
     const added = files.map((file) => ({
       id: nextId.current++,
       file,
-      preview: URL.createObjectURL(file),
+      preview: isPdf(file) ? "" : URL.createObjectURL(file),
+      pdf: isPdf(file),
       status: "ready",
       error: "",
     }));
@@ -59,7 +62,7 @@ export default function PhotoUpload() {
   }
 
   function handleRemove(item) {
-    URL.revokeObjectURL(item.preview);
+    if (item.preview) URL.revokeObjectURL(item.preview);
     setItems((list) => list.filter((it) => it.id !== item.id));
   }
 
@@ -75,9 +78,18 @@ export default function PhotoUpload() {
     for (const it of queue) {
       setItem(it.id, { status: "sending", error: "" });
       try {
-        const { photo, thumb } = await prepareImage(it.file);
-        await uploadPublicPhoto(token, { photo, thumb, name: name.trim() });
-        URL.revokeObjectURL(it.preview);
+        if (isPdf(it.file)) {
+          if (it.file.size > 8 * 1024 * 1024) throw new Error("This PDF is too large (8 MB max).");
+          await uploadPublicPhoto(token, {
+            photo: await toBase64(it.file),
+            filename: it.file.name || "document.pdf",
+            name: name.trim(),
+          });
+        } else {
+          const { photo, thumb } = await prepareImage(it.file);
+          await uploadPublicPhoto(token, { photo, thumb, name: name.trim() });
+        }
+        if (it.preview) URL.revokeObjectURL(it.preview);
         setItems((list) => list.filter((x) => x.id !== it.id));
         setSent((n) => n + 1);
       } catch (err) {
@@ -93,7 +105,7 @@ export default function PhotoUpload() {
     <div className="login-page">
       <div className="card login-card photo-upload">
         <img src="/wyelee-logo.png" alt="WyeLee" className="login-logo" />
-        <h1>Job photos</h1>
+        <h1>Job photos &amp; PDFs</h1>
 
         {error ? (
           <div className="form-error">{error}</div>
@@ -116,13 +128,24 @@ export default function PhotoUpload() {
               Choose from gallery
               <input type="file" accept="image/*" multiple onChange={handleFiles} hidden />
             </label>
+            <label className="btn photo-upload-btn">
+              Add PDF
+              <input type="file" accept="application/pdf,.pdf" multiple onChange={handleFiles} hidden />
+            </label>
 
             {items.length > 0 && (
               <>
                 <div className="photo-upload-grid">
                   {items.map((it) => (
                     <div key={it.id} className={`photo-upload-tile photo-upload-${it.status}`}>
-                      <img src={it.preview} alt="Selected photo" />
+                      {it.pdf ? (
+                        <div className="photo-upload-pdf">
+                          <strong>PDF</strong>
+                          <span>{it.file.name}</span>
+                        </div>
+                      ) : (
+                        <img src={it.preview} alt="Selected photo" />
+                      )}
                       {it.status === "sending" ? (
                         <span className="photo-upload-badge">Sending...</span>
                       ) : (
@@ -141,17 +164,17 @@ export default function PhotoUpload() {
                   ))}
                 </div>
                 {failed > 0 && !sending && (
-                  <p className="form-error">{failed} photo{failed === 1 ? "" : "s"} failed to send - tap Send to try again.</p>
+                  <p className="form-error">{failed} file{failed === 1 ? "" : "s"} failed to send - tap Send to try again.</p>
                 )}
                 <button className="btn btn-primary photo-upload-btn" onClick={handleSend} disabled={sending}>
-                  {sending ? "Sending..." : `Send ${items.length} photo${items.length === 1 ? "" : "s"}`}
+                  {sending ? "Sending..." : `Send ${items.length} file${items.length === 1 ? "" : "s"}`}
                 </button>
               </>
             )}
 
             {sent > 0 && !sending && items.length === 0 && (
               <p className="photo-upload-done">
-                {sent} photo{sent === 1 ? "" : "s"} sent. You can add more.
+                {sent} file{sent === 1 ? "" : "s"} sent. You can add more.
               </p>
             )}
           </>

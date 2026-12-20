@@ -12,8 +12,11 @@ const JobPhotoSchema = new Schema(
     job: { type: Schema.Types.ObjectId, ref: "Job", required: true, index: true },
     jobId: { type: String, default: "" },
     data: { type: Buffer, required: true },
-    thumb: { type: Buffer, required: true },
+    // Empty for a PDF (nothing to preview).
+    thumb: { type: Buffer, default: () => Buffer.alloc(0) },
     contentType: { type: String, default: "image/jpeg" },
+    // Original file name - only kept for PDFs.
+    filename: { type: String, default: "", maxlength: 120 },
     size: { type: Number, default: 0 },
     // Whatever name the person typed on the upload page (optional).
     uploader: { type: String, default: "", trim: true, maxlength: 80 },

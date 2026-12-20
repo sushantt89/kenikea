@@ -382,7 +382,8 @@ router.get("/:id/photos", async (req, res, next) => {
         size: p.size,
         contentType: p.contentType,
         createdAt: p.createdAt,
-        thumb: toDataUrl("image/jpeg", p.thumb),
+        filename: p.filename,
+        thumb: p.thumb?.length ? toDataUrl("image/jpeg", p.thumb) : null,
       })),
     });
   } catch (err) {

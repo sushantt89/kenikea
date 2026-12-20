@@ -34,8 +34,17 @@ export default function JobPhotos({ job, onChange }) {
 
   async function handleView(photo) {
     try {
+      // A PDF opens in its own tab (the window is opened first so the
+      // browser doesn't block it as a pop-up).
+      const tab = photo.contentType === "application/pdf" ? window.open("", "_blank") : null;
       const blob = await fetchJobPhotoBlob(job._id, photo.id);
-      setViewing({ id: photo.id, url: URL.createObjectURL(blob) });
+      const url = URL.createObjectURL(blob);
+      if (photo.contentType === "application/pdf") {
+        if (tab) tab.location.href = url;
+        else showToast("Allow pop-ups to open PDFs", "error");
+        return;
+      }
+      setViewing({ id: photo.id, url });
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -57,12 +66,16 @@ export default function JobPhotos({ job, onChange }) {
     setBusy(true);
     try {
       const files = [];
+      let photoNo = 0;
+      let docNo = 0;
       for (let i = 0; i < data.photos.length; i++) {
         const p = data.photos[i];
         const blob = await fetchJobPhotoBlob(job._id, p.id);
-        const ext = p.contentType === "image/png" ? "png" : p.contentType === "image/webp" ? "webp" : "jpg";
+        const pdf = p.contentType === "application/pdf";
+        const ext = pdf ? "pdf" : p.contentType === "image/png" ? "png" : p.contentType === "image/webp" ? "webp" : "jpg";
+        const n = String(pdf ? ++docNo : ++photoNo).padStart(2, "0");
         files.push({
-          name: `${label}_photo_${String(i + 1).padStart(2, "0")}.${ext}`,
+          name: `${label}_${pdf ? "document" : "photo"}_${n}.${ext}`,
           data: new Uint8Array(await blob.arrayBuffer()),
         });
       }
@@ -126,7 +139,14 @@ export default function JobPhotos({ job, onChange }) {
                 <div className="job-photos-grid">
                   {data.photos.map((p) => (
                     <button key={p.id} className="job-photo-thumb" onClick={() => handleView(p)} title={p.uploader || ""}>
-                      <img src={p.thumb} alt="Job photo" />
+                      {p.thumb ? (
+                        <img src={p.thumb} alt="Job photo" />
+                      ) : (
+                        <div className="photo-upload-pdf">
+                          <strong>PDF</strong>
+                          <span>{p.filename}</span>
+                        </div>
+                      )}
                     </button>
                   ))}
                 </div>
