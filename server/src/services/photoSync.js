@@ -11,21 +11,27 @@ let run = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Attachments actually stored, per job (counted from the attachments
+// themselves, so it can't drift from the jobs' own counters).
+async function storedCounts() {
+  const rows = await JobPhoto.aggregate([{ $group: { _id: "$job", n: { $sum: 1 } } }]);
+  return new Map(rows.map((r) => [String(r._id), r.n]));
+}
+
 export async function pendingPhotoTotals() {
-  const [row] = await Job.aggregate([
-    { $match: { photoCount: { $gt: 0 } } },
-    { $group: { _id: null, jobs: { $sum: 1 }, files: { $sum: "$photoCount" } } },
-  ]);
-  return { jobs: row?.jobs || 0, files: row?.files || 0 };
+  const counts = await storedCounts();
+  return { jobs: counts.size, files: [...counts.values()].reduce((a, b) => a + b, 0) };
 }
 
 /** The jobs that have attachments waiting, for the sync window's list. */
 export async function pendingPhotoJobs() {
-  const jobs = await Job.find({ photoCount: { $gt: 0 } })
-    .select("title photoCount scheduledStart")
+  const counts = await storedCounts();
+  if (counts.size === 0) return [];
+  const jobs = await Job.find({ _id: { $in: [...counts.keys()] } })
+    .select("title scheduledStart")
     .sort({ scheduledStart: 1, createdAt: 1 })
     .lean();
-  return jobs.map((j) => ({ _id: String(j._id), title: j.title, photoCount: j.photoCount }));
+  return jobs.map((j) => ({ _id: String(j._id), title: j.title, photoCount: counts.get(String(j._id)) }));
 }
 
 export function getPhotoSyncRun() {
@@ -120,9 +126,8 @@ export async function startPhotoSync(jobIds) {
     err.status = 409;
     throw err;
   }
-  const filter = { photoCount: { $gt: 0 } };
-  if (jobIds) filter._id = { $in: jobIds };
-  const jobs = await Job.find(filter).select("title photoCount").sort({ scheduledStart: 1 });
+  const waiting = (await pendingPhotoJobs()).filter((j) => !jobIds || jobIds.includes(j._id));
+  const jobs = waiting.map((j) => ({ _id: j._id, title: j.title, photoCount: j.photoCount }));
 
   run = {
     running: true,

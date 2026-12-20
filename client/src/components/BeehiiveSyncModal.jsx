@@ -17,6 +17,7 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
   const [state, setState] = useState(null); // { pending, run }
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [showRun, setShowRun] = useState(false);
   // Jobs ticked for this sync (by database id) - every waiting job to begin
   // with; `untouched` keeps new arrivals ticked until the person unticks.
   const [unticked, setUnticked] = useState(() => new Set());
@@ -38,6 +39,9 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
 
   const running = !!state?.run?.running;
   useEffect(() => {
+    if (running) setShowRun(true);
+  }, [running]);
+  useEffect(() => {
     if (!running) return undefined;
     timer.current = setTimeout(refresh, 1000);
     return () => clearTimeout(timer.current);
@@ -48,6 +52,7 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
     setStarting(true);
     try {
       setState(await startPhotoSync(selectedIds));
+      setShowRun(true);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -55,7 +60,10 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
     }
   }
 
-  const run = state?.run;
+  // The server remembers the last run, but its results are only shown if one
+  // is running or was started from this window - an old finished run isn't
+  // shown again when the window is reopened.
+  const run = showRun ? state?.run : null;
   const pending = state?.pending;
   const items = (pending?.items || []).filter((j) => !onlyJob || j._id === onlyJob._id);
   const selected = items.filter((j) => !unticked.has(j._id));
