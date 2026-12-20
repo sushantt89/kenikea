@@ -137,8 +137,10 @@ export const getJobPhotos = (id) => request(`/jobs/${id}/photos`);
 export const deleteJobPhoto = (id, photoId) => request(`/jobs/${id}/photos/${photoId}`, { method: "DELETE" });
 export const markJobPhotosSynced = (id) => request(`/jobs/${id}/photos/synced`, { method: "POST" });
 export const getPhotoSync = () => request("/jobs/photos/sync");
-export const startPhotoSync = (jobId) =>
-  request("/jobs/photos/sync", { method: "POST", body: JSON.stringify(jobId ? { jobId } : {}) });
+export const startPhotoSync = (jobIds) =>
+  request("/jobs/photos/sync", { method: "POST", body: JSON.stringify(jobIds ? { jobIds } : {}) });
+export const uploadJobAttachment = (id, data) =>
+  request(`/jobs/${id}/photos`, { method: "POST", body: JSON.stringify(data) });
 export async function fetchJobPhotoBlob(id, photoId) {
   const res = await fetch(`${BASE}/jobs/${id}/photos/${photoId}`, {
     headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},

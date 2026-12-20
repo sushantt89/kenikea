@@ -19,6 +19,15 @@ export async function pendingPhotoTotals() {
   return { jobs: row?.jobs || 0, files: row?.files || 0 };
 }
 
+/** The jobs that have attachments waiting, for the sync window's list. */
+export async function pendingPhotoJobs() {
+  const jobs = await Job.find({ photoCount: { $gt: 0 } })
+    .select("title photoCount scheduledStart")
+    .sort({ scheduledStart: 1, createdAt: 1 })
+    .lean();
+  return jobs.map((j) => ({ _id: String(j._id), title: j.title, photoCount: j.photoCount }));
+}
+
 export function getPhotoSyncRun() {
   return run;
 }
@@ -104,15 +113,15 @@ async function processRun(current) {
   }
 }
 
-/** @param {string} [onlyJobId] sync just this job (database id) */
-export async function startPhotoSync(onlyJobId) {
+/** @param {string[]} [jobIds] sync just these jobs (database ids); omit for every job with attachments waiting */
+export async function startPhotoSync(jobIds) {
   if (run?.running) {
     const err = new Error("A photo sync is already running.");
     err.status = 409;
     throw err;
   }
   const filter = { photoCount: { $gt: 0 } };
-  if (onlyJobId) filter._id = onlyJobId;
+  if (jobIds) filter._id = { $in: jobIds };
   const jobs = await Job.find(filter).select("title photoCount").sort({ scheduledStart: 1 });
 
   run = {

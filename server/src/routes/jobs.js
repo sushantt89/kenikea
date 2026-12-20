@@ -1,9 +1,10 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import Job from "../models/Job.js";
 import Worker from "../models/Worker.js";
 import JobPhoto from "../models/JobPhoto.js";
 import crypto from "crypto";
-import { pendingPhotoTotals, getPhotoSyncRun, startPhotoSync } from "../services/photoSync.js";
+import { storeAttachment, AttachmentError } from "../services/attachments.js";
+import { pendingPhotoTotals, pendingPhotoJobs, getPhotoSyncRun, startPhotoSync } from "../services/photoSync.js";
 import { scrapeJob, HttpError } from "../services/scraper.js";
 import { rankCandidates, requiredWorkerCount } from "../services/assignment.js";
 import { syncAssignmentEvents, deleteAssignmentEvent, deleteDeclinedEvents } from "../services/googleCalendar.js";
@@ -137,10 +138,15 @@ router.get("/", async (req, res, next) => {
 // ---- Sending the on-site photos / PDFs to Beehiive as job attachments
 // (see services/photoSync.js). One run at a time; the page polls GET.
 
+async function photoSyncState() {
+  const [totals, items] = await Promise.all([pendingPhotoTotals(), pendingPhotoJobs()]);
+  return { pending: { ...totals, items }, run: getPhotoSyncRun() };
+}
+
 // GET /api/jobs/photos/sync - what's waiting + the latest run's progress
 router.get("/photos/sync", async (req, res, next) => {
   try {
-    res.json({ pending: await pendingPhotoTotals(), run: getPhotoSyncRun() });
+    res.json(await photoSyncState());
   } catch (err) {
     next(err);
   }
@@ -152,8 +158,10 @@ router.post("/photos/sync", async (req, res, next) => {
   try {
     const only = req.body?.jobId;
     if (only && !isObjectId(only)) return res.status(400).json({ error: "Invalid job id" });
-    await startPhotoSync(only || undefined);
-    res.json({ pending: await pendingPhotoTotals(), run: getPhotoSyncRun() });
+    const ids = Array.isArray(req.body?.jobIds) ? req.body.jobIds : only ? [only] : null;
+    if (ids && !ids.every(isObjectId)) return res.status(400).json({ error: "Invalid job id" });
+    await startPhotoSync(ids || undefined);
+    res.json(await photoSyncState());
   } catch (err) {
     if (err.status === 409) return res.status(409).json({ error: err.message });
     next(err);
@@ -414,6 +422,21 @@ router.get("/:id/photos", async (req, res, next) => {
       })),
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/jobs/:id/photos - the admin adds an attachment by hand
+// body: { photo: base64, thumb?: base64, filename? }
+router.post("/:id/photos", express.json({ limit: "12mb" }), async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Job not found" });
+    const job = await Job.findById(req.params.id).select("title photoCount photosSyncedAt");
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    const count = await storeAttachment(job, { ...req.body, name: req.user?.name || "Admin" });
+    res.status(201).json({ ok: true, count });
+  } catch (err) {
+    if (err instanceof AttachmentError) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });

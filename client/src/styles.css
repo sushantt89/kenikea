@@ -1844,3 +1844,17 @@ table {
 .beehiive-sync-ok {
   color: var(--success-text);
 }
+
+.beehiive-sync-all {
+  display: block;
+  margin: 8px 0;
+}
+.beehiive-sync-list .beehiive-sync-pick {
+  display: block;
+}
+.beehiive-sync-pick-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}

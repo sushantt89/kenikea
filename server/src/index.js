@@ -34,7 +34,12 @@ app.use(cors({ origin: process.env.CLIENT_ORIGIN || "http://localhost:5173" }));
 // Public photo upload (the link in a calendar invite) - must come BEFORE the
 // global 1mb JSON parser below, since it brings its own larger limit.
 app.use("/api/public/photos", publicPhotosRouter);
-app.use(express.json({ limit: "1mb" }));
+// The admin's "add attachment" upload (POST /api/jobs/:id/photos) carries a
+// photo/PDF and has its own larger JSON limit in routes/jobs.js.
+const jsonParser = express.json({ limit: "1mb" });
+app.use((req, res, next) =>
+  req.method === "POST" && /^\/api\/jobs\/[^/]+\/photos$/.test(req.path) ? next() : jsonParser(req, res, next)
+);
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
-import { getJobPhotos, fetchJobPhotoBlob, deleteJobPhoto, markJobPhotosSynced } from "../api.js";
+import { getJobPhotos, fetchJobPhotoBlob, deleteJobPhoto, markJobPhotosSynced, uploadJobAttachment } from "../api.js";
+import { prepareImage, toBase64 } from "../utils/imageResize.js";
 import { makeZip } from "../utils/zip.js";
 import { splitJobTitle } from "../utils/jobTitle.js";
 import { useToast } from "../toast/ToastContext.jsx";
@@ -8,9 +9,12 @@ import BeehiiveSyncModal from "./BeehiiveSyncModal.jsx";
 // On-site photos for one job: sent from the link in its calendar invite,
 // stored against the job, viewed/downloaded here, then cleared once they've
 // been copied to Beehiive.
-export default function JobPhotos({ job, onChange }) {
+// `compact` is the bare list (thumbnails, remove, add) used inside the sync
+// window: always open, without the send / synced / link buttons.
+export default function JobPhotos({ job, onChange, compact = false }) {
   const { showToast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(compact);
+  const [adding, setAdding] = useState(false);
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState(null); // { id, url }
@@ -62,6 +66,33 @@ export default function JobPhotos({ job, onChange }) {
     } catch (err) {
       showToast(err.message, "error");
     }
+  }
+
+  async function handleAdd(e) {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setAdding(true);
+    let failed = 0;
+    let lastError = "";
+    for (const file of files) {
+      try {
+        const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+        if (isPdf) {
+          await uploadJobAttachment(job._id, { photo: await toBase64(file), filename: file.name || "document.pdf" });
+        } else {
+          const { photo, thumb } = await prepareImage(file);
+          await uploadJobAttachment(job._id, { photo, thumb });
+        }
+      } catch (err) {
+        failed++;
+        lastError = err.message;
+      }
+    }
+    setAdding(false);
+    if (failed > 0) showToast(`${failed} file${failed === 1 ? "" : "s"} could not be added: ${lastError}`, "error");
+    await load();
+    onChange?.();
   }
 
   async function handleDownloadAll() {
@@ -123,9 +154,11 @@ export default function JobPhotos({ job, onChange }) {
 
   return (
     <div className="job-photos">
-      <button className="btn btn-small" onClick={() => setOpen((o) => !o)}>
-        {open ? "Hide attachments" : `Attachments${count ? ` (${count})` : ""}`}
-      </button>
+      {!compact && (
+        <button className="btn btn-small" onClick={() => setOpen((o) => !o)}>
+          {open ? "Hide attachments" : `Attachments${count ? ` (${count})` : ""}`}
+        </button>
+      )}
 
       {open && (
         <div className="job-photos-body">
@@ -154,7 +187,11 @@ export default function JobPhotos({ job, onChange }) {
                 </div>
               )}
               <div className="job-actions">
-                {data.photos.length > 0 && (
+                <label className="btn btn-small" aria-disabled={adding}>
+                  {adding ? "Adding..." : "Add"}
+                  <input type="file" accept="image/*,application/pdf,.pdf" multiple onChange={handleAdd} disabled={adding} hidden />
+                </label>
+                {!compact && data.photos.length > 0 && (
                   <>
                     <button className="btn btn-small btn-primary" onClick={handleDownloadAll} disabled={busy}>
                       Download all
@@ -167,9 +204,11 @@ export default function JobPhotos({ job, onChange }) {
                     </button>
                   </>
                 )}
-                <button className="btn btn-small" onClick={handleCopyLink}>
-                  Copy upload link
-                </button>
+                {!compact && (
+                  <button className="btn btn-small" onClick={handleCopyLink}>
+                    Copy upload link
+                  </button>
+                )}
               </div>
             </>
           )}

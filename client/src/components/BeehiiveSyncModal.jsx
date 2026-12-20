@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { getPhotoSync, startPhotoSync } from "../api.js";
 import { splitJobTitle } from "../utils/jobTitle.js";
+import JobPhotos from "./JobPhotos.jsx";
 
 const STATUS_TEXT = {
   waiting: "Waiting",
@@ -16,6 +17,10 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
   const [state, setState] = useState(null); // { pending, run }
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  // Jobs ticked for this sync (by database id) - every waiting job to begin
+  // with; `untouched` keeps new arrivals ticked until the person unticks.
+  const [unticked, setUnticked] = useState(() => new Set());
+  const [previewId, setPreviewId] = useState(null);
   const timer = useRef(null);
 
   async function refresh() {
@@ -42,7 +47,7 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
     setError("");
     setStarting(true);
     try {
-      setState(await startPhotoSync(onlyJob?._id));
+      setState(await startPhotoSync(selectedIds));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -52,10 +57,26 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
 
   const run = state?.run;
   const pending = state?.pending;
+  const items = (pending?.items || []).filter((j) => !onlyJob || j._id === onlyJob._id);
+  const selected = items.filter((j) => !unticked.has(j._id));
+  const selectedIds = selected.map((j) => j._id);
+  const selectedFiles = selected.reduce((n, j) => n + j.photoCount, 0);
+
+  function toggle(id) {
+    setUnticked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  function toggleAll() {
+    setUnticked(selected.length === items.length ? new Set(items.map((j) => j._id)) : new Set());
+  }
   const handled = run ? run.done + run.failed : 0;
   const percent = run && run.total > 0 ? Math.round((handled / run.total) * 100) : 0;
   const finished = run && !run.running;
-  const nothingToDo = state && !running && (!pending || pending.files === 0);
+  const nothingToDo = state && !running && items.length === 0;
 
   return (
     <div className="form-modal-backdrop" onClick={running ? undefined : onClose}>
@@ -69,11 +90,37 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
         {error && <div className="form-error">{error}</div>}
         {!state && !error && <p className="muted">Loading...</p>}
 
-        {state && !running && pending && pending.files > 0 && (
-          <p>
-            {pending.files} file{pending.files === 1 ? "" : "s"} waiting in {pending.jobs} job
-            {pending.jobs === 1 ? "" : "s"}.
-          </p>
+        {state && !running && items.length > 0 && (
+          <>
+            {!onlyJob && (
+              <label className="beehiive-sync-all">
+                <input type="checkbox" checked={selected.length === items.length} onChange={toggleAll} /> Select all (
+                {selected.length} of {items.length} jobs selected)
+              </label>
+            )}
+            <ul className="beehiive-sync-list">
+              {items.map((j) => (
+                <li key={j._id} className="beehiive-sync-pick">
+                  <div className="beehiive-sync-pick-row">
+                    <label>
+                      <input type="checkbox" checked={!unticked.has(j._id)} onChange={() => toggle(j._id)} />{" "}
+                      <strong>{splitJobTitle(j.title).jobId || j.title}</strong>
+                      <span className="muted small">
+                        {" "}
+                        {j.photoCount} file{j.photoCount === 1 ? "" : "s"}
+                      </span>
+                    </label>
+                    {!onlyJob && (
+                      <button className="btn btn-small" onClick={() => setPreviewId(previewId === j._id ? null : j._id)}>
+                        {previewId === j._id ? "Hide" : "Preview"}
+                      </button>
+                    )}
+                  </div>
+                  {previewId === j._id && <JobPhotos job={j} compact onChange={refresh} />}
+                </li>
+              ))}
+            </ul>
+          </>
         )}
         {nothingToDo && !finished && <p className="muted">Nothing waiting to sync.</p>}
 
@@ -110,9 +157,11 @@ export default function BeehiiveSyncModal({ onlyJob, onClose }) {
         )}
 
         <div className="job-actions">
-          {!running && pending && pending.files > 0 && (
-            <button className="btn btn-primary" onClick={handleStart} disabled={starting}>
-              {finished && run.failed > 0 ? "Try again" : "Start sync"}
+          {!running && items.length > 0 && (
+            <button className="btn btn-primary" onClick={handleStart} disabled={starting || selected.length === 0}>
+              {selected.length === 0
+                ? "Select a job"
+                : `Sync ${selected.length} job${selected.length === 1 ? "" : "s"} (${selectedFiles} file${selectedFiles === 1 ? "" : "s"})`}
             </button>
           )}
           <button className="btn" onClick={onClose} disabled={running}>
