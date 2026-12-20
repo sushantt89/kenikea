@@ -59,14 +59,47 @@ function attr(tag, name) {
   return m ? (m[2] ?? m[3]) : null;
 }
 
+const TOKEN_LIKE = "[A-Za-z0-9_\\-.]{20,}";
+
 function extractToken(html) {
   const inputs = html.match(/<input\b[^>]*>/gi) || [];
   const byName = (n) => inputs.find((t) => attr(t, "name") === n);
-  const tag = byName("upload[_token]") || byName("_token");
+  const tag = byName("upload[_token]") || byName("upload%5B_token%5D") || byName("_token");
   const fromInput = tag && attr(tag, "value");
   if (fromInput) return fromInput;
+
+  // The token may be written into a script (e.g. an upload widget's params)
+  // rather than a form field.
+  const patterns = [
+    new RegExp(`upload(?:\\[|%5B)_token(?:\\]|%5D)["']?\\s*[:=,]\\s*["'](${TOKEN_LIKE})["']`, "i"),
+    new RegExp(`upload(?:\\[|%5B)_token(?:\\]|%5D)[^>]{0,200}?value=["'](${TOKEN_LIKE})["']`, "i"),
+    new RegExp(`["']?_token["']?\\s*[:=]\\s*["'](${TOKEN_LIKE})["']`, "i"),
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m) return m[1];
+  }
+
   const meta = (html.match(/<meta\b[^>]*>/gi) || []).find((t) => /csrf/i.test(attr(t, "name") || ""));
   return (meta && attr(meta, "content")) || null;
+}
+
+// When no token is found, log what the page does contain (values hidden) so
+// the real form can be located.
+function describeMissingToken(url, html) {
+  const mask = (t) => t.replace(/(["'=:]\s*)([A-Za-z0-9_\-.]{16,})/g, "$1<hidden>");
+  const inputs = (html.match(/<input\b[^>]*>/gi) || []).map((t) => `${attr(t, "name") || "?"}[${attr(t, "type") || "text"}]`);
+  const mentions = [];
+  const re = /token|upload|attach/gi;
+  let m;
+  while ((m = re.exec(html)) && mentions.length < 12) {
+    mentions.push(mask(html.slice(Math.max(0, m.index - 60), m.index + 90).replace(/\s+/g, " ")));
+    re.lastIndex = m.index + 90;
+  }
+  console.log(
+    `[beehiive-upload] no upload token found at ${url} (page ${html.length} chars). Inputs: ${inputs.join(", ") || "none"}.`
+  );
+  for (const x of mentions) console.log(`[beehiive-upload]   ...${x}...`);
 }
 
 function looksLoggedOut(html) {
@@ -74,29 +107,43 @@ function looksLoggedOut(html) {
   return /<input[^>]+type=["']password["']/i.test(html) || /\blog\s?in\b/i.test(html.slice(0, 3000));
 }
 
-/** Opens the job's page and returns the one-time upload token. */
-async function fetchUploadToken(beehiiveJobId, jar) {
-  const res = await timedFetch(`${ORIGIN}/jobs/${beehiiveJobId}`, {
+async function getPage(url, jar) {
+  const res = await timedFetch(url, {
     redirect: "follow",
     headers: {
       "User-Agent": DESKTOP_UA,
       ...CLIENT_HINTS,
       Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.9",
+      "X-Requested-With": "XMLHttpRequest",
       Cookie: jar.header(),
     },
   });
   jar.absorb(res);
-  if (res.status === 401 || res.status === 403) throw new BeehiiveSessionError("Beehiive login has expired.");
-  if (res.status === 404) throw new Error(`Beehiive has no job ${beehiiveJobId}.`);
-  if (!res.ok) throw new Error(`Beehiive job page returned ${res.status}.`);
-  const html = await res.text();
-  if (new URL(res.url).hostname !== HOST || looksLoggedOut(html)) {
-    throw new BeehiiveSessionError("Beehiive login has expired.");
+  return res;
+}
+
+/** Opens the job's page (and the attachment pages) and returns the one-time upload token. */
+async function fetchUploadToken(beehiiveJobId, jar) {
+  const urls = [
+    `${ORIGIN}/jobs/${beehiiveJobId}`,
+    `${ORIGIN}/jobs/${beehiiveJobId}/attachments`,
+    `${ORIGIN}/jobs/${beehiiveJobId}/attachments/attach`,
+  ];
+  for (const [i, url] of urls.entries()) {
+    const res = await getPage(url, jar);
+    if (res.status === 401 || res.status === 403) throw new BeehiiveSessionError("Beehiive login has expired.");
+    if (res.status === 404 && i === 0) throw new Error(`Beehiive has no job ${beehiiveJobId}.`);
+    if (!res.ok) continue;
+    const html = await res.text();
+    if (new URL(res.url).hostname !== HOST || (i === 0 && looksLoggedOut(html))) {
+      throw new BeehiiveSessionError("Beehiive login has expired.");
+    }
+    const token = extractToken(html);
+    if (token) return token;
+    describeMissingToken(url, html);
   }
-  const token = extractToken(html);
-  if (!token) throw new Error("Could not find the upload token on the Beehiive job page.");
-  return token;
+  throw new Error("Could not find the upload token on the Beehiive job page (details are in the server log).");
 }
 
 /**
