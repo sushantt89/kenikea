@@ -174,7 +174,9 @@ export async function openJobUploader(beehiiveJobId) {
       headers: {
         "User-Agent": DESKTOP_UA,
         ...CLIENT_HINTS,
-        Accept: "*/*",
+        // Same headers the site's own uploader (Dropzone) sends.
+        Accept: "application/json",
+        "Cache-Control": "no-cache",
         "Accept-Language": "en-US,en;q=0.9",
         Origin: ORIGIN,
         Referer: `${ORIGIN}/jobs/${beehiiveJobId}`,
