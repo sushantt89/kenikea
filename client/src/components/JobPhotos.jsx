@@ -4,7 +4,6 @@ import { prepareImage, toBase64 } from "../utils/imageResize.js";
 import { makeZip } from "../utils/zip.js";
 import { splitJobTitle } from "../utils/jobTitle.js";
 import { useToast } from "../toast/ToastContext.jsx";
-import BeehiiveSyncModal from "./BeehiiveSyncModal.jsx";
 
 // On-site photos for one job: sent from the link in its calendar invite,
 // stored against the job, viewed/downloaded here, then cleared once they've
@@ -18,7 +17,6 @@ export default function JobPhotos({ job, onChange, compact = false }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [viewing, setViewing] = useState(null); // { id, url }
-  const [syncing, setSyncing] = useState(false);
 
   const { jobId } = splitJobTitle(job.title);
   const label = jobId || String(job._id).slice(-6);
@@ -196,9 +194,6 @@ export default function JobPhotos({ job, onChange, compact = false }) {
                     <button className="btn btn-small btn-primary" onClick={handleDownloadAll} disabled={busy}>
                       Download all
                     </button>
-                    <button className="btn btn-small btn-primary" onClick={() => setSyncing(true)} disabled={busy}>
-                      Send to Beehiive
-                    </button>
                     <button className="btn btn-small" onClick={handleSynced} disabled={busy}>
                       Mark as synced
                     </button>
@@ -213,17 +208,6 @@ export default function JobPhotos({ job, onChange, compact = false }) {
             </>
           )}
         </div>
-      )}
-
-      {syncing && (
-        <BeehiiveSyncModal
-          onlyJob={job}
-          onClose={() => {
-            setSyncing(false);
-            load();
-            onChange?.();
-          }}
-        />
       )}
 
       {viewing && (
