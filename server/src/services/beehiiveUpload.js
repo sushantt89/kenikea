@@ -134,14 +134,26 @@ async function fetchUploadToken(beehiiveJobId, jar) {
   ];
   for (const [i, url] of urls.entries()) {
     const res = await getPage(url, jar, i > 0);
-    if (res.status === 401 || res.status === 403) throw new BeehiiveSessionError("Beehiive login has expired.");
+    if (res.status === 401 || (res.status === 403 && i === 0)) {
+      console.log(`[beehiive-upload] login looks expired: ${url} -> ${res.status}, ended at ${res.url}`);
+      throw new BeehiiveSessionError("Beehiive login has expired.");
+    }
+    if (res.status === 403) {
+      console.log(`[beehiive-upload] ${url} -> 403 (the job page itself loaded fine)`);
+      throw new Error("Beehiive won't let this account add attachments to this job (403) - is it closed in Beehiive?");
+    }
     if (res.status === 404 && i === 0) throw new Error(`Beehiive has no job ${beehiiveJobId}.`);
     if (!res.ok) {
       console.log(`[beehiive-upload] ${url} responded ${res.status}`);
       continue;
     }
     const html = await res.text();
-    if (new URL(res.url).hostname !== HOST || (i === 0 && looksLoggedOut(html))) {
+    const wrongHost = new URL(res.url).hostname !== HOST;
+    if (wrongHost || (i === 0 && looksLoggedOut(html))) {
+      console.log(
+        `[beehiive-upload] login looks expired: ${url} -> ${res.status}, ended at ${res.url}` +
+          (wrongHost ? " (redirected to another site)" : " (page looks like a login screen)")
+      );
       throw new BeehiiveSessionError("Beehiive login has expired.");
     }
     const token = extractToken(html);
@@ -195,10 +207,18 @@ export async function openJobUploader(beehiiveJobId) {
       token = await fetchUploadToken(beehiiveJobId, jar);
       res = await post(file);
     }
-    if (res.status === 401 || res.status === 403) throw new BeehiiveSessionError("Beehiive login has expired.");
+    if (res.status === 401 || res.status === 403) {
+      const body = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+      console.log(`[beehiive-upload] upload refused with ${res.status} for job ${beehiiveJobId}: ${body}`);
+      if (res.status === 401) throw new BeehiiveSessionError("Beehiive login has expired.");
+      throw new Error("Beehiive refused the upload (403).");
+    }
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location") || "";
-      if (/login|auth\.beehiive\.com/i.test(location)) throw new BeehiiveSessionError("Beehiive login has expired.");
+      if (/login|auth\.beehiive\.com/i.test(location)) {
+        console.log(`[beehiive-upload] upload redirected to ${location}`);
+        throw new BeehiiveSessionError("Beehiive login has expired.");
+      }
       return; // a normal redirect back to the job page = accepted
     }
     if (!res.ok) throw new Error(`Beehiive refused the file (${res.status}).`);
