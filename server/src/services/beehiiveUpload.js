@@ -19,6 +19,17 @@ const CLIENT_HINTS = {
 
 export class BeehiiveSessionError extends Error {}
 
+// Beehiive sits behind a website security check (Cloudflare's "Just a
+// moment..." page) that sometimes challenges requests coming from a server.
+// It can't be passed from here, so the whole sync stops (like an expired
+// login does) and the attachments stay in the app. Extends the session
+// error only so the run aborts the same way.
+export class BeehiiveBlockedError extends BeehiiveSessionError {}
+const BLOCKED_MESSAGE =
+  "Beehiive's security check blocked the upload from the server. Nothing was lost - try again later, or use Download all and upload by hand.";
+
+const isChallengePage = (html) => /<title>\s*Just a moment/i.test(html) || /cf-chl|challenge-platform/i.test(html.slice(0, 5000));
+
 // A tiny cookie jar: starts from the saved session and picks up any
 // refreshed cookies Beehiive sends back, for the rest of one job's uploads.
 class Jar {
@@ -144,10 +155,16 @@ async function fetchUploadToken(beehiiveJobId, jar) {
     }
     if (res.status === 404 && i === 0) throw new Error(`Beehiive has no job ${beehiiveJobId}.`);
     if (!res.ok) {
+      const errHtml = await res.text().catch(() => "");
+      if (isChallengePage(errHtml)) {
+        console.log(`[beehiive-upload] ${url} -> ${res.status} security check page`);
+        throw new BeehiiveBlockedError(BLOCKED_MESSAGE);
+      }
       console.log(`[beehiive-upload] ${url} responded ${res.status}`);
       continue;
     }
     const html = await res.text();
+    if (isChallengePage(html)) throw new BeehiiveBlockedError(BLOCKED_MESSAGE);
     const wrongHost = new URL(res.url).hostname !== HOST;
     if (wrongHost || (i === 0 && looksLoggedOut(html))) {
       console.log(
@@ -208,7 +225,12 @@ export async function openJobUploader(beehiiveJobId) {
       res = await post(file);
     }
     if (res.status === 401 || res.status === 403) {
-      const body = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 200);
+      const raw = await res.text().catch(() => "");
+      if (isChallengePage(raw) || res.headers.get("cf-mitigated")) {
+        console.log(`[beehiive-upload] upload for job ${beehiiveJobId} hit the website security check (${res.status})`);
+        throw new BeehiiveBlockedError(BLOCKED_MESSAGE);
+      }
+      const body = raw.replace(/\s+/g, " ").slice(0, 200);
       console.log(`[beehiive-upload] upload refused with ${res.status} for job ${beehiiveJobId}: ${body}`);
       if (res.status === 401) throw new BeehiiveSessionError("Beehiive login has expired.");
       throw new Error("Beehiive refused the upload (403).");

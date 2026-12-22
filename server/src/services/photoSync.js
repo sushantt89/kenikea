@@ -41,7 +41,7 @@ export function getPhotoSyncRun() {
 const extFor = (type) =>
   type === "application/pdf" ? "pdf" : type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
 
-function fileName(beehiiveJobId, photo, index) {
+export function attachmentFileName(beehiiveJobId, photo, index) {
   if (photo.contentType === "application/pdf" && photo.filename) {
     return photo.filename.replace(/[^\w.\- ()]/g, "_");
   }
@@ -85,7 +85,7 @@ async function processRun(current) {
         const photo = await JobPhoto.findById(id).select("-thumb");
         if (!photo) continue;
         const isPdf = photo.contentType === "application/pdf";
-        const name = fileName(entry.beehiiveId, photo, isPdf ? ++docNo : ++photoNo);
+        const name = attachmentFileName(entry.beehiiveId, photo, isPdf ? ++docNo : ++photoNo);
         try {
           await upload({ data: photo.data, filename: name, contentType: photo.contentType });
           await photo.deleteOne();

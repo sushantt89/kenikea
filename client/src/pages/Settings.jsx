@@ -5,6 +5,7 @@ import { getUsers, createUser, deleteUser, forgotPassword } from "../api.js";
 import { useToast } from "../toast/ToastContext.jsx";
 import InstallApp from "../components/InstallApp.jsx";
 import PushNotifications from "../components/PushNotifications.jsx";
+import BeehiiveAddon from "../components/BeehiiveAddon.jsx";
 
 const EMPTY_FORM = { name: "", email: "", password: "", confirmPassword: "" };
 
@@ -119,6 +120,8 @@ export default function Settings() {
 
       <InstallApp />
       <PushNotifications />
+
+      <BeehiiveAddon />
 
       <div className="card settings-section">
         <h2>Password</h2>

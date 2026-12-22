@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "WyeLee attachments to Beehiive",
+  "version": "1.0.0",
+  "description": "Adds a button on Beehiive that sends the attachments waiting in the WyeLee app to their jobs.",
+  "host_permissions": ["https://jobs.beehiive.com/*", "__APP_ORIGIN__/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://jobs.beehiive.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

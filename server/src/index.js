@@ -12,6 +12,7 @@ import jobsRouter from "./routes/jobs.js";
 import notificationsRouter from "./routes/notifications.js";
 import pushRouter from "./routes/push.js";
 import publicPhotosRouter from "./routes/publicPhotos.js";
+import extensionRouter, { extensionKeyRouter } from "./routes/extension.js";
 import { rememberOrigin } from "./utils/appOrigin.js";
 import { isPushConfigured } from "./services/push.js";
 import { checkCalendarDeclines } from "./services/declineSync.js";
@@ -48,6 +49,9 @@ app.get("/api/health", (req, res) => res.json({ ok: true }));
 app.use("/api/auth", authRouter);
 app.use("/api/workers", requireAuth, workersRouter);
 app.use("/api/jobs", requireAuth, rememberOrigin, jobsRouter);
+// The Chrome add-on that sends attachments to Beehiive (key made in Settings).
+app.use("/api/extension-key", requireAuth, extensionKeyRouter);
+app.use("/api/ext", extensionRouter);
 app.use("/api/notifications", requireAuth, notificationsRouter);
 app.use("/api/push", requireAuth, pushRouter);
 

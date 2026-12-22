@@ -136,6 +136,7 @@ export const resendCalendarInvites = (id) => request(`/jobs/${id}/resend-invites
 export const getJobPhotos = (id) => request(`/jobs/${id}/photos`);
 export const deleteJobPhoto = (id, photoId) => request(`/jobs/${id}/photos/${photoId}`, { method: "DELETE" });
 export const markJobPhotosSynced = (id) => request(`/jobs/${id}/photos/synced`, { method: "POST" });
+export const createExtensionKey = () => request("/extension-key", { method: "POST" });
 export const getPhotoSync = () => request("/jobs/photos/sync");
 export const startPhotoSync = (jobIds) =>
   request("/jobs/photos/sync", { method: "POST", body: JSON.stringify(jobIds ? { jobIds } : {}) });
