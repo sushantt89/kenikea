@@ -45,6 +45,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           base64: toBase64(await res.arrayBuffer()),
           contentType: res.headers.get("content-type") || "application/octet-stream",
         });
+      } else if (msg.type === "thumb") {
+        const res = await api(`/files/${encodeURIComponent(msg.id)}/thumb`);
+        if (res.status === 204) {
+          sendResponse({ ok: true, dataUrl: null });
+        } else if (!res.ok) {
+          throw await failure(res);
+        } else {
+          sendResponse({ ok: true, dataUrl: `data:image/jpeg;base64,${toBase64(await res.arrayBuffer())}` });
+        }
       } else if (msg.type === "done") {
         const res = await api(`/files/${encodeURIComponent(msg.id)}/done`, { method: "POST" });
         if (!res.ok) throw await failure(res);

@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import JobCard from "../components/JobCard.jsx";
 import JobsChart from "../components/JobsChart.jsx";
 import Pagination from "../components/Pagination.jsx";
-import { getJobsPage, getJobsAll, getJobsOverview, getWorkerOptions } from "../api.js";
+import { getJobsPage, getJobsAll, getJobsOverview, getWorkerOptions, getPhotoSync } from "../api.js";
 import { useToast } from "../toast/ToastContext.jsx";
 import { WORK_AREAS, timezoneForWorkArea, countryForWorkArea, currencyForWorkArea } from "../utils/workAreas.js";
 import { formatInZone } from "../utils/timezone.js";
@@ -144,6 +144,13 @@ export default function Jobs() {
   const [error, setError] = useState("");
   // Bumped to re-fetch the current page (e.g. after saving a payout).
   const [refreshTick, setRefreshTick] = useState(0);
+  // How many jobs still have attachments waiting to go to Beehiive.
+  const [jobsToSync, setJobsToSync] = useState(0);
+  useEffect(() => {
+    getPhotoSync()
+      .then((r) => setJobsToSync(r.pending?.jobs || 0))
+      .catch(() => {});
+  }, [refreshTick]);
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -439,6 +446,11 @@ export default function Jobs() {
           <span className="muted small">
             {total} job{total === 1 ? "" : "s"}
           </span>
+          {jobsToSync > 0 && (
+            <span className="pill pill-blue" title="Jobs with attachments waiting - send them with the Chrome add-on on Beehiive">
+              {jobsToSync} job{jobsToSync === 1 ? "" : "s"} to sync to Beehiive
+            </span>
+          )}
           <button className="btn btn-secondary" onClick={handleExport} disabled={total === 0}>
             Export as Excel
           </button>

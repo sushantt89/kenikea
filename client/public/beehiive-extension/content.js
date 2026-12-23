@@ -12,6 +12,9 @@
     });
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A short pause between files and between jobs, so Beehiive isn't hit in a burst.
+  const PAUSE_FILE_MS = 1000;
+  const PAUSE_JOB_MS = 1500;
   const isChallenge = (html) => /<title>\s*Just a moment/i.test(html) || /challenge-platform/i.test(html.slice(0, 5000));
 
   // ---- Interface (inside a shadow root so Beehiive's styles can't touch it)
@@ -27,8 +30,18 @@
         background: #fff; color: #1c2130; border-radius: 12px; padding: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.3); display: none; }
       .panel.open { display: block; }
       h3 { margin: 0 0 8px; font-size: 16px; }
-      .bar { height: 8px; background: #e4e7f0; border-radius: 6px; overflow: hidden; margin: 8px 0; }
-      .bar div { height: 100%; width: 0; background: #3f5efb; transition: width .3s; }
+      .stats { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 0 6px; font-size: 12px; color: #667085; }
+      .stats b { font-size: 22px; color: #1c2130; }
+      .segs { display: flex; gap: 3px; height: 12px; margin-bottom: 10px; }
+      .seg { position: relative; flex: 1 1 0; min-width: 8px; background: #e4e7f0; border-radius: 6px; overflow: hidden; cursor: pointer; transition: transform .15s; }
+      .seg:hover { transform: scaleY(1.6); }
+      .seg i { display: block; height: 100%; width: 0; background: #3f5efb; transition: width .4s ease; }
+      .seg.sending i { background: repeating-linear-gradient(45deg, #3f5efb, #3f5efb 8px, #7a90ff 8px, #7a90ff 16px); background-size: 22px 22px; animation: slide .8s linear infinite; }
+      .seg.done i { background: #1fa971; width: 100% !important; }
+      .seg.failed i { background: #e0455a; width: 100% !important; }
+      .seg.skipped i { background: #98a1b3; width: 100% !important; }
+      @keyframes slide { to { background-position: 22px 0; } }
+      li.flash { background: #eef0ff; transition: background .4s; }
       ul { list-style: none; margin: 8px 0; padding: 0; font-size: 13px; }
       li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #eee; }
       .err { color: #9c2b3a; font-size: 12px; }
@@ -38,16 +51,27 @@
       button.act:disabled { opacity: .5; cursor: default; }
       button.sec { background: #eef0ff; color: #2f47d1; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
       .muted { color: #667085; font-size: 12px; }
+      li.pick { display: block; }
+      .pickrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .pickrow label { cursor: pointer; }
+      button.mini { background: #eef0ff; color: #2f47d1; border: 0; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin: 8px 0 4px; }
+      .thumb { aspect-ratio: 1; border: 1px solid #e4e7f0; border-radius: 6px; overflow: hidden; background: #f4f6fb;
+        display: flex; align-items: center; justify-content: center; font-size: 10px; color: #667085; text-align: center; word-break: break-all; padding: 2px; }
+      .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     </style>
     <button class="fab" id="fab">Send app attachments to Beehiive</button>
     <div class="panel" id="panel">
       <h3>Send attachments to Beehiive</h3>
       <div id="summary" class="muted">Checking the app...</div>
-      <div class="bar"><div id="bar"></div></div>
+      <div class="stats" id="stats"></div>
+      <div class="segs" id="segs"></div>
       <ul id="list"></ul>
       <div id="message" class="err"></div>
       <div class="row">
         <button class="act" id="start" disabled>Start</button>
+        <button class="sec" id="pause" hidden>Pause</button>
+        <button class="sec" id="stop" hidden>Stop</button>
         <button class="sec" id="close">Close</button>
       </div>
     </div>`;
@@ -56,13 +80,70 @@
   const $ = (id) => root.getElementById(id);
   let jobs = [];
   let running = false;
+  let finished = false; // a run just ended and its results are showing
+  let paused = false;
+  let stopRequested = false;
+  let startedAt = 0;
+  const unticked = new Set(); // job ids left out of this run
+  const previewing = new Set(); // job ids whose files are shown
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const selectedJobs = () => jobs.filter((j) => !unticked.has(j.id));
+  const fileCount = (list) => list.reduce((n, j) => n + j.files.length, 0);
 
   function setMessage(text) {
     $("message").textContent = text || "";
   }
 
+  const rowState = (row) => row.state || "waiting";
+
+  function formatLeft(seconds) {
+    if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))}s left`;
+    return `about ${Math.round(seconds / 60)} min left`;
+  }
+
+  // The segmented bar: one segment per job (wider = more files). Hover for
+  // the job, click to jump to its row.
+  function drawBar(done, total, rows) {
+    const stats = $("stats");
+    const segs = $("segs");
+    segs.textContent = "";
+    stats.textContent = "";
+    if (!rows || !total) return;
+
+    const pct = Math.round((done / total) * 100);
+    const big = document.createElement("b");
+    big.textContent = `${pct}%`;
+    const small = document.createElement("span");
+    let eta = "";
+    if (running && done > 0 && startedAt) {
+      const perFile = (Date.now() - startedAt) / done;
+      eta = ` \u00b7 ${formatLeft(((total - done) * perFile) / 1000)}`;
+    }
+    small.textContent = `${done} of ${plural(total, "file")}${paused ? " \u00b7 paused" : ""}${eta}`;
+    stats.append(big, small);
+
+    rows.forEach((row, idx) => {
+      const seg = document.createElement("div");
+      const state = rowState(row);
+      seg.className = `seg ${state}`;
+      seg.style.flexGrow = Math.max(1, row.total);
+      seg.title = `${row.label} \u2013 ${row.sent}/${row.total} sent (${state})`;
+      const fill = document.createElement("i");
+      fill.style.width = `${row.total ? Math.round((row.sent / row.total) * 100) : 0}%`;
+      seg.appendChild(fill);
+      seg.addEventListener("click", () => {
+        const li = $("list").querySelectorAll("li")[idx];
+        if (!li) return;
+        li.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        li.classList.add("flash");
+        setTimeout(() => li.classList.remove("flash"), 900);
+      });
+      segs.appendChild(seg);
+    });
+  }
+
   function render(done = 0, total = 0, rows = null) {
-    $("bar").style.width = total ? `${Math.round((done / total) * 100)}%` : "0";
+    drawBar(done, total, rows);
     const list = $("list");
     list.textContent = "";
     for (const row of rows || jobs.map((j) => ({ label: j.beehiiveId || j.title, text: `${j.files.length} file(s)` }))) {
@@ -83,24 +164,111 @@
     }
   }
 
+  function updatePickSummary() {
+    const chosen = selectedJobs();
+    $("summary").textContent = jobs.length
+      ? `${plural(jobs.length, "job")} waiting (${plural(fileCount(jobs), "file")}).`
+      : "Nothing waiting in the app.";
+    $("start").textContent = chosen.length
+      ? `Send ${plural(chosen.length, "job")} (${plural(fileCount(chosen), "file")})`
+      : "Select a job";
+    $("start").disabled = chosen.length === 0 || running;
+  }
+
+  async function fillThumbs(job, grid) {
+    for (const file of job.files) {
+      const cell = document.createElement("div");
+      cell.className = "thumb";
+      cell.title = file.name;
+      cell.textContent = "...";
+      grid.appendChild(cell);
+      send({ type: "thumb", id: file.id })
+        .then((r) => {
+          cell.textContent = "";
+          if (r.dataUrl) {
+            const img = document.createElement("img");
+            img.src = r.dataUrl;
+            cell.appendChild(img);
+          } else {
+            cell.textContent = /pdf/i.test(file.contentType || file.name) ? "PDF" : "file";
+          }
+        })
+        .catch(() => {
+          cell.textContent = "?";
+        });
+    }
+  }
+
+  function renderPick() {
+    const list = $("list");
+    list.textContent = "";
+    $("stats").textContent = "";
+    $("segs").textContent = "";
+    for (const job of jobs) {
+      const li = document.createElement("li");
+      li.className = "pick";
+      const row = document.createElement("div");
+      row.className = "pickrow";
+
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !unticked.has(job.id);
+      box.addEventListener("change", () => {
+        if (box.checked) unticked.delete(job.id);
+        else unticked.add(job.id);
+        updatePickSummary();
+      });
+      const name = document.createElement("strong");
+      name.textContent = ` ${job.beehiiveId || job.title} `;
+      const count = document.createElement("span");
+      count.className = "muted";
+      count.textContent = plural(job.files.length, "file");
+      label.append(box, name, count);
+
+      const toggle = document.createElement("button");
+      toggle.className = "mini";
+      toggle.textContent = previewing.has(job.id) ? "Hide" : "Preview";
+      toggle.addEventListener("click", () => {
+        if (previewing.has(job.id)) previewing.delete(job.id);
+        else previewing.add(job.id);
+        renderPick();
+      });
+      row.append(label, toggle);
+      li.appendChild(row);
+
+      if (previewing.has(job.id)) {
+        const grid = document.createElement("div");
+        grid.className = "grid";
+        li.appendChild(grid);
+        fillThumbs(job, grid);
+      }
+      list.appendChild(li);
+    }
+    updatePickSummary();
+  }
+
   async function loadPending() {
     try {
       const { data } = await send({ type: "pending" });
       jobs = data.jobs;
-      const files = jobs.reduce((n, j) => n + j.files.length, 0);
-      $("fab").textContent = files ? `Send app attachments to Beehiive (${files})` : "Send app attachments to Beehiive";
-      $("summary").textContent = files
-        ? `${files} file(s) waiting in ${jobs.length} job(s).`
-        : "Nothing waiting in the app.";
-      $("start").disabled = files === 0 || running;
-      render();
+      for (const id of [...unticked, ...previewing]) {
+        if (!jobs.some((j) => j.id === id)) {
+          unticked.delete(id);
+          previewing.delete(id);
+        }
+      }
+      $("fab").textContent = jobs.length
+        ? `Send app attachments to Beehiive (${jobs.length})`
+        : "Send app attachments to Beehiive";
       setMessage("");
+      renderPick();
     } catch (err) {
       jobs = [];
       $("summary").textContent = "Could not reach the app.";
       setMessage(err.message);
       $("start").disabled = true;
-      render();
+      $("list").textContent = "";
     }
   }
 
@@ -140,33 +308,53 @@
     }
   }
 
+  // Waits while paused; false once Stop has been pressed.
+  async function gate() {
+    while (paused && !stopRequested) await sleep(200);
+    return !stopRequested;
+  }
+
   async function run() {
     running = true;
-    $("start").disabled = true;
+    paused = false;
+    stopRequested = false;
+    startedAt = Date.now();
+    $("start").hidden = true;
+    $("pause").hidden = false;
+    $("pause").textContent = "Pause";
+    $("stop").hidden = false;
     setMessage("");
-    const total = jobs.reduce((n, j) => n + j.files.length, 0);
-    const rows = jobs.map((j) => ({ label: j.beehiiveId || j.title, text: "Waiting", sent: 0, total: j.files.length }));
+    const chosen = selectedJobs();
+    const total = fileCount(chosen);
+    const rows = chosen.map((j) => ({ label: j.beehiiveId || j.title, text: "Waiting", state: "waiting", sent: 0, total: j.files.length }));
     let done = 0;
     let stopped = "";
     render(done, total, rows);
 
-    for (const [i, job] of jobs.entries()) {
+    for (const [i, job] of chosen.entries()) {
       const row = rows[i];
+      if (!(await gate())) stopped = stopped || "Stopped. Nothing was lost - what wasn't sent is still in the app.";
       if (stopped) {
         row.text = "Not sent";
         continue;
       }
       if (!job.beehiiveId) {
         row.text = "Skipped";
+        row.state = "skipped";
         row.error = "No Beehiive job ID in this job's title.";
         render(done, total, rows);
         continue;
       }
       row.text = "Sending...";
+      row.state = "sending";
       render(done, total, rows);
       try {
         const token = await getToken(job.beehiiveId);
         for (const file of job.files) {
+          if (!(await gate())) {
+            stopped = stopped || "Stopped. Nothing was lost - what wasn't sent is still in the app.";
+            break;
+          }
           try {
             await uploadOne(job.beehiiveId, token, file);
             await send({ type: "done", id: file.id });
@@ -178,27 +366,38 @@
           }
           row.text = `${row.sent}/${row.total}`;
           render(done, total, rows);
-          await sleep(300);
+          await sleep(PAUSE_FILE_MS);
         }
-        row.text = row.sent === row.total ? "Done" : `${row.sent}/${row.total} - some failed`;
-        row.cls = row.sent === row.total ? "ok" : "";
+        const all = row.sent === row.total;
+        row.text = all ? "Done" : stopped ? `${row.sent}/${row.total} - stopped` : `${row.sent}/${row.total} - some failed`;
+        row.cls = all ? "ok" : "";
+        row.state = all ? "done" : stopped ? "waiting" : "failed";
       } catch (err) {
         row.text = "Failed";
+        row.state = "failed";
         row.error = err.message;
         if (err.stop) stopped = err.message;
       }
       render(done, total, rows);
+      await sleep(PAUSE_JOB_MS);
     }
 
     running = false;
+    paused = false;
+    $("pause").hidden = true;
+    $("stop").hidden = true;
+    $("start").hidden = false;
+    render(done, total, rows);
     if (stopped) setMessage(stopped);
-    $("summary").textContent = `${done} of ${total} file(s) sent.`;
+    $("summary").textContent = `${done} of ${plural(total, "file")} sent.`;
+    finished = true;
     $("start").disabled = false;
-    $("start").textContent = "Run again";
+    $("start").textContent = "Back to the list";
     try {
       const { data } = await send({ type: "pending" });
-      const left = data.jobs.reduce((n, j) => n + j.files.length, 0);
-      $("fab").textContent = left ? `Send app attachments to Beehiive (${left})` : "Send app attachments to Beehiive";
+      $("fab").textContent = data.jobs.length
+        ? `Send app attachments to Beehiive (${data.jobs.length})`
+        : "Send app attachments to Beehiive";
     } catch {
       // not important
     }
@@ -206,13 +405,27 @@
 
   $("fab").addEventListener("click", () => {
     $("panel").classList.toggle("open");
-    if ($("panel").classList.contains("open") && !running) loadPending();
+    if ($("panel").classList.contains("open") && !running) {
+      finished = false;
+      loadPending();
+    }
   });
   $("close").addEventListener("click", () => $("panel").classList.remove("open"));
+  $("pause").addEventListener("click", () => {
+    paused = !paused;
+    $("pause").textContent = paused ? "Resume" : "Pause";
+  });
+  $("stop").addEventListener("click", () => {
+    stopRequested = true;
+    paused = false;
+  });
   $("start").addEventListener("click", () => {
-    if (!running) {
-      // Reload the list first so "Run again" only covers what is still waiting.
-      loadPending().then(() => jobs.length && run());
+    if (running) return;
+    if (finished) {
+      finished = false;
+      loadPending(); // back to the list of what is still waiting
+    } else if (selectedJobs().length) {
+      run();
     }
   });
 

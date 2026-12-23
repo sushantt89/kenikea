@@ -100,6 +100,20 @@ router.get("/files/:id", async (req, res, next) => {
   }
 });
 
+// GET /api/ext/files/:id/thumb - small preview image (none for a PDF)
+router.get("/files/:id/thumb", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Not found" });
+    const photo = await JobPhoto.findById(req.params.id).select("thumb");
+    if (!photo) return res.status(404).json({ error: "Not found" });
+    if (!photo.thumb?.length) return res.status(204).end();
+    res.set("Content-Type", "image/jpeg");
+    res.send(photo.thumb);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/ext/files/:id/done - Beehiive has it: remove it from the app
 router.post("/files/:id/done", async (req, res, next) => {
   try {
