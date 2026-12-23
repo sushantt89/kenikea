@@ -451,7 +451,31 @@
 
       const btns = document.createElement("div");
       btns.className = "btns";
-      btns.append(add, toggle);
+      const remove = document.createElement("button");
+      remove.className = "mini";
+      remove.textContent = "Remove";
+      remove.title = "Take this job off the list (deletes its waiting attachments from the app; the job stays)";
+      let armed = false;
+      remove.addEventListener("click", async () => {
+        if (!armed) {
+          armed = true;
+          remove.textContent = "Sure?";
+          setTimeout(() => {
+            armed = false;
+            remove.textContent = "Remove";
+          }, 3000);
+          return;
+        }
+        try {
+          await send({ type: "removeJob", jobId: job.id });
+          previewing.delete(job.id);
+          await loadPending();
+          setMessage(`${job.beehiiveId || job.title} taken off the list.`);
+        } catch (err) {
+          setMessage(err.message);
+        }
+      });
+      btns.append(add, toggle, remove);
       row.append(label, btns);
       li.appendChild(row);
 

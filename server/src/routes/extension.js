@@ -145,6 +145,19 @@ router.post("/jobs/:id/files", express.json({ limit: "12mb" }), async (req, res,
   }
 });
 
+// DELETE /api/ext/jobs/:id/files - drop all of a job's waiting attachments
+// (the job itself stays), so it leaves the sync list
+router.delete("/jobs/:id/files", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Job not found" });
+    const result = await JobPhoto.deleteMany({ job: req.params.id });
+    await Job.updateOne({ _id: req.params.id }, { $set: { photoCount: 0 } });
+    res.json({ ok: true, removed: result.deletedCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/ext/files/:id/done - Beehiive has it: remove it from the app
 router.post("/files/:id/done", async (req, res, next) => {
   try {

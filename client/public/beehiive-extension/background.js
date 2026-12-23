@@ -58,6 +58,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const res = await api(`/files/${encodeURIComponent(msg.id)}`, { method: "DELETE" });
         if (!res.ok) throw await failure(res);
         sendResponse({ ok: true });
+      } else if (msg.type === "removeJob") {
+        const res = await api(`/jobs/${encodeURIComponent(msg.jobId)}/files`, { method: "DELETE" });
+        if (!res.ok) throw await failure(res);
+        sendResponse({ ok: true });
       } else if (msg.type === "add") {
         const res = await api(`/jobs/${encodeURIComponent(msg.jobId)}/files`, {
           method: "POST",
