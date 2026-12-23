@@ -1,9 +1,10 @@
 import crypto from "crypto";
-import { Router } from "express";
+import express, { Router } from "express";
 import Job from "../models/Job.js";
 import JobPhoto from "../models/JobPhoto.js";
 import ExtensionKey from "../models/ExtensionKey.js";
 import { splitJobTitle } from "../utils/jobTitle.js";
+import { storeAttachment, AttachmentError } from "../services/attachments.js";
 import { attachmentFileName } from "../services/photoSync.js";
 import { isObjectId } from "../services/jobQuery.js";
 
@@ -110,6 +111,36 @@ router.get("/files/:id/thumb", async (req, res, next) => {
     res.set("Content-Type", "image/jpeg");
     res.send(photo.thumb);
   } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/ext/files/:id - the admin removes an attachment by hand
+router.delete("/files/:id", async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Not found" });
+    const photo = await JobPhoto.findById(req.params.id).select("job");
+    if (!photo) return res.json({ ok: true });
+    await photo.deleteOne();
+    const left = await JobPhoto.countDocuments({ job: photo.job });
+    await Job.updateOne({ _id: photo.job }, { $set: { photoCount: left } });
+    res.json({ ok: true, left });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/ext/jobs/:id/files - the admin adds an attachment by hand
+// body: { photo: base64, thumb?: base64, filename? }
+router.post("/jobs/:id/files", express.json({ limit: "12mb" }), async (req, res, next) => {
+  try {
+    if (!isObjectId(req.params.id)) return res.status(404).json({ error: "Job not found" });
+    const job = await Job.findById(req.params.id).select("title photoCount photosSyncedAt");
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    const count = await storeAttachment(job, { ...req.body, name: "Add-on" });
+    res.status(201).json({ ok: true, count });
+  } catch (err) {
+    if (err instanceof AttachmentError) return res.status(err.status).json({ error: err.message });
     next(err);
   }
 });

@@ -39,7 +39,9 @@ app.use("/api/public/photos", publicPhotosRouter);
 // photo/PDF and has its own larger JSON limit in routes/jobs.js.
 const jsonParser = express.json({ limit: "1mb" });
 app.use((req, res, next) =>
-  req.method === "POST" && /^\/api\/jobs\/[^/]+\/photos$/.test(req.path) ? next() : jsonParser(req, res, next)
+  req.method === "POST" && /^\/api\/(jobs\/[^/]+\/photos|ext\/jobs\/[^/]+\/files)$/.test(req.path)
+    ? next()
+    : jsonParser(req, res, next)
 );
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));

@@ -41,6 +41,23 @@
       .seg.failed i { background: #e0455a; width: 100% !important; }
       .seg.skipped i { background: #98a1b3; width: 100% !important; }
       @keyframes slide { to { background-position: 22px 0; } }
+      .thumb { cursor: zoom-in; }
+      label.mini { display: inline-block; background: #eef0ff; color: #2f47d1; border-radius: 6px; padding: 3px 9px; font-size: 12px; cursor: pointer; }
+      .pickrow .btns { display: flex; gap: 5px; align-items: center; }
+      .lb { position: fixed; inset: 0; z-index: 2147483647; background: rgba(10,12,20,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+      .lb[hidden] { display: none; }
+      .lb .stage { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+      .lb img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; }
+      .lb .pdfcard { color: #fff; text-align: center; font-size: 18px; }
+      .lb .pdfcard button { margin-top: 12px; }
+      .lb .cap { color: #cfd4e4; font-size: 13px; margin: 10px 0; }
+      .lb .bar2 { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+      .lb button { border: 0; border-radius: 8px; padding: 9px 16px; font-size: 14px; cursor: pointer; background: #eef0ff; color: #2f47d1; }
+      .lb button.danger { background: #e0455a; color: #fff; }
+      .lb .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; font-size: 26px; padding: 0; background: rgba(255,255,255,.15); color: #fff; }
+      .lb .prev { left: 14px; }
+      .lb .next { right: 14px; }
+      .lb .x { position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; padding: 0; font-size: 22px; background: rgba(255,255,255,.18); color: #fff; }
       li.flash { background: #eef0ff; transition: background .4s; }
       ul { list-style: none; margin: 8px 0; padding: 0; font-size: 13px; }
       li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid #eee; }
@@ -74,6 +91,14 @@
         <button class="sec" id="stop" hidden>Stop</button>
         <button class="sec" id="close">Close</button>
       </div>
+    </div>
+    <div class="lb" id="lb" hidden>
+      <button class="x" id="lbx" aria-label="Close">\u00d7</button>
+      <button class="nav prev" id="lbprev" aria-label="Previous">\u2039</button>
+      <button class="nav next" id="lbnext" aria-label="Next">\u203a</button>
+      <div class="stage" id="lbstage"></div>
+      <div class="cap" id="lbcap"></div>
+      <div class="bar2"><button class="danger" id="lbdel">Delete</button><button id="lbclose">Close</button></div>
     </div>`;
   document.documentElement.appendChild(host);
 
@@ -164,6 +189,179 @@
     }
   }
 
+  // ---- Shrink a picked photo like the app does (1600px JPEG + small preview)
+  async function loadBitmap(file) {
+    if (typeof createImageBitmap === "function") {
+      try {
+        return await createImageBitmap(file, { imageOrientation: "from-image" });
+      } catch {
+        // fall back below
+      }
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      return await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("unreadable"));
+        img.src = url;
+      });
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+  }
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(new Error("unreadable"));
+      reader.readAsDataURL(blob);
+    });
+  }
+  async function renderJpeg(bitmap, maxSide, quality) {
+    const w = bitmap.width || bitmap.naturalWidth;
+    const h = bitmap.height || bitmap.naturalHeight;
+    const scale = Math.min(1, maxSide / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (!blob) throw new Error("unreadable");
+    return blobToBase64(blob);
+  }
+  async function prepareFile(file) {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name || "")) {
+      if (file.size > 8 * 1024 * 1024) throw new Error("A PDF is too large (8 MB max).");
+      return { photo: await blobToBase64(file), filename: file.name || "document.pdf" };
+    }
+    let bitmap;
+    try {
+      bitmap = await loadBitmap(file);
+    } catch {
+      throw new Error("A photo could not be read.");
+    }
+    try {
+      return { photo: await renderJpeg(bitmap, 1600, 0.8), thumb: await renderJpeg(bitmap, 320, 0.7) };
+    } finally {
+      if (bitmap.close) bitmap.close();
+    }
+  }
+
+  async function addFiles(job, fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    let added = 0;
+    let lastError = "";
+    setMessage(`Adding ${plural(files.length, "file")}...`);
+    for (const file of files) {
+      try {
+        const data = await prepareFile(file);
+        await send({ type: "add", jobId: job.id, ...data });
+        added += 1;
+      } catch (err) {
+        lastError = err.message;
+      }
+    }
+    await loadPending();
+    setMessage(lastError ? `${added} added. ${lastError}` : `${plural(added, "file")} added.`);
+  }
+
+  // ---- Full-screen viewer
+  let viewer = null; // { job, index, url, deleteArmed }
+  let armTimer = null;
+
+  function closeViewer() {
+    $("lb").hidden = true;
+    if (viewer && viewer.url) URL.revokeObjectURL(viewer.url);
+    viewer = null;
+    $("lbstage").textContent = "";
+  }
+
+  async function showViewer(job, index) {
+    if (!job.files.length) return closeViewer();
+    index = (index + job.files.length) % job.files.length;
+    if (viewer && viewer.url) URL.revokeObjectURL(viewer.url);
+    viewer = { job, index, url: null, deleteArmed: false };
+    const file = job.files[index];
+    $("lb").hidden = false;
+    $("lbdel").textContent = "Delete";
+    $("lbcap").textContent = `${file.name}  (${index + 1} of ${job.files.length})`;
+    $("lbstage").textContent = "Loading...";
+    $("lbstage").style.color = "#fff";
+    const hasMany = job.files.length > 1;
+    $("lbprev").hidden = !hasMany;
+    $("lbnext").hidden = !hasMany;
+    try {
+      const { base64, contentType } = await send({ type: "file", id: file.id });
+      if (!viewer || viewer.job !== job || viewer.index !== index) return; // moved on meanwhile
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      viewer.url = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+      $("lbstage").textContent = "";
+      if (/pdf/i.test(contentType)) {
+        const card = document.createElement("div");
+        card.className = "pdfcard";
+        card.textContent = "PDF document";
+        const open = document.createElement("button");
+        open.textContent = "Open PDF in a new tab";
+        const url = viewer.url;
+        open.addEventListener("click", () => window.open(url, "_blank"));
+        card.appendChild(document.createElement("br"));
+        card.appendChild(open);
+        $("lbstage").appendChild(card);
+      } else {
+        const img = document.createElement("img");
+        img.src = viewer.url;
+        $("lbstage").appendChild(img);
+      }
+    } catch (err) {
+      $("lbstage").textContent = err.message;
+    }
+  }
+
+  async function deleteViewed() {
+    if (!viewer) return;
+    if (!viewer.deleteArmed) {
+      viewer.deleteArmed = true;
+      $("lbdel").textContent = "Click again to delete";
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => {
+        if (viewer) {
+          viewer.deleteArmed = false;
+          $("lbdel").textContent = "Delete";
+        }
+      }, 3000);
+      return;
+    }
+    const { job, index } = viewer;
+    const file = job.files[index];
+    try {
+      await send({ type: "delete", id: file.id });
+    } catch (err) {
+      setMessage(err.message);
+      return;
+    }
+    job.files.splice(index, 1);
+    if (job.files.length) showViewer(job, Math.min(index, job.files.length - 1));
+    else closeViewer();
+    loadPending(); // refresh counts and the list
+  }
+
+  $("lbx").addEventListener("click", closeViewer);
+  $("lbclose").addEventListener("click", closeViewer);
+  $("lbdel").addEventListener("click", deleteViewed);
+  $("lbprev").addEventListener("click", () => viewer && showViewer(viewer.job, viewer.index - 1));
+  $("lbnext").addEventListener("click", () => viewer && showViewer(viewer.job, viewer.index + 1));
+  document.addEventListener("keydown", (e) => {
+    if (!viewer) return;
+    if (e.key === "Escape") closeViewer();
+    else if (e.key === "ArrowLeft") showViewer(viewer.job, viewer.index - 1);
+    else if (e.key === "ArrowRight") showViewer(viewer.job, viewer.index + 1);
+  });
+
   function updatePickSummary() {
     const chosen = selectedJobs();
     $("summary").textContent = jobs.length
@@ -176,10 +374,11 @@
   }
 
   async function fillThumbs(job, grid) {
-    for (const file of job.files) {
+    for (const [fileIndex, file] of job.files.entries()) {
       const cell = document.createElement("div");
       cell.className = "thumb";
-      cell.title = file.name;
+      cell.title = `${file.name} - click to view`;
+      cell.addEventListener("click", () => showViewer(job, fileIndex));
       cell.textContent = "...";
       grid.appendChild(cell);
       send({ type: "thumb", id: file.id })
@@ -234,7 +433,26 @@
         else previewing.add(job.id);
         renderPick();
       });
-      row.append(label, toggle);
+      const add = document.createElement("label");
+      add.className = "mini";
+      add.textContent = "Add";
+      const pick = document.createElement("input");
+      pick.type = "file";
+      pick.multiple = true;
+      pick.accept = "image/*,application/pdf,.pdf";
+      pick.hidden = true;
+      pick.addEventListener("change", () => {
+        const chosen = pick.files;
+        addFiles(job, chosen).finally(() => {
+          pick.value = "";
+        });
+      });
+      add.appendChild(pick);
+
+      const btns = document.createElement("div");
+      btns.className = "btns";
+      btns.append(add, toggle);
+      row.append(label, btns);
       li.appendChild(row);
 
       if (previewing.has(job.id)) {

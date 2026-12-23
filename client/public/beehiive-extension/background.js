@@ -54,6 +54,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } else {
           sendResponse({ ok: true, dataUrl: `data:image/jpeg;base64,${toBase64(await res.arrayBuffer())}` });
         }
+      } else if (msg.type === "delete") {
+        const res = await api(`/files/${encodeURIComponent(msg.id)}`, { method: "DELETE" });
+        if (!res.ok) throw await failure(res);
+        sendResponse({ ok: true });
+      } else if (msg.type === "add") {
+        const res = await api(`/jobs/${encodeURIComponent(msg.jobId)}/files`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ photo: msg.photo, thumb: msg.thumb, filename: msg.filename }),
+        });
+        if (!res.ok) throw await failure(res);
+        sendResponse({ ok: true });
       } else if (msg.type === "done") {
         const res = await api(`/files/${encodeURIComponent(msg.id)}/done`, { method: "POST" });
         if (!res.ok) throw await failure(res);
